@@ -21,7 +21,7 @@
     "t": 87.66984000000001
    }
   },
-  "checked": "2026-11-30T09:28:00-05:00",
+  "checked": "2026-11-30T09:33:00-05:00",
   "alerted": [
    "short"
   ],
@@ -32,6 +32,8 @@
   "bot_online",
   "gold_setup",
   "gold_pre_short",
-  "gold_fill"
- ]
+  "gold_fill",
+  "nas_pre"
+ ],
+ "nas_pred": 1
 }
