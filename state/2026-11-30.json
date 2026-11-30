@@ -1,6 +1,6 @@
 {
  "gold": {
-  "status": "short",
+  "status": "closed",
   "legs": {
    "long": {
     "entry": 3703.9800000000005,
@@ -25,7 +25,8 @@
   "alerted": [
    "short"
   ],
-  "atr": 123.66432407924107
+  "atr": 123.66432407924107,
+  "pnl": 351.8900000000076
  },
  "nas": {
   "side": 1,
@@ -37,7 +38,7 @@
   "n": 2.11,
   "upp": 2.11,
   "status": "open",
-  "checked": "2026-11-30T13:59:00-05:00"
+  "checked": "2026-11-30T14:04:00-05:00"
  },
  "sent": [
   "bot_online",
@@ -46,7 +47,8 @@
   "gold_fill",
   "nas_pre",
   "nas_signal",
-  "gold_rem"
+  "gold_rem",
+  "gold_exit"
  ],
  "nas_pred": 1
 }
