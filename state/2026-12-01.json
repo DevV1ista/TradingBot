@@ -48,6 +48,7 @@
   "gold_fill",
   "nas_signal",
   "nas_exit",
-  "gold_exit"
+  "gold_exit",
+  "summary"
  ]
 }
