@@ -1,6 +1,6 @@
 {
  "gold": {
-  "status": "long",
+  "status": "closed",
   "legs": {
    "long": {
     "entry": 3623.92,
@@ -21,11 +21,12 @@
     "t": 85.87272
    }
   },
-  "checked": "2026-12-02T13:55:00-05:00",
+  "checked": "2026-12-02T14:00:00-05:00",
   "alerted": [
    "long"
   ],
-  "atr": 118.18572126116071
+  "atr": 118.18572126116071,
+  "pnl": 684.6399999999976
  },
  "nas": {
   "status": "off"
@@ -36,6 +37,7 @@
   "gold_pre_long",
   "gold_fill",
   "nas_none",
-  "gold_rem"
+  "gold_rem",
+  "gold_exit"
  ]
 }
