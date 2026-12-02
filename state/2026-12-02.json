@@ -21,7 +21,7 @@
     "t": 85.87272
    }
   },
-  "checked": "2026-12-02T13:49:00-05:00",
+  "checked": "2026-12-02T13:55:00-05:00",
   "alerted": [
    "long"
   ],
@@ -35,6 +35,7 @@
   "gold_setup",
   "gold_pre_long",
   "gold_fill",
-  "nas_none"
+  "nas_none",
+  "gold_rem"
  ]
 }
