@@ -21,9 +21,10 @@
     "t": 87.47508
    }
   },
-  "checked": "2026-12-03T01:37:00-05:00",
+  "checked": "2026-12-03T01:42:00-05:00",
   "alerted": [
-   "short"
+   "short",
+   "long"
   ],
   "atr": 118.62857491629464
  },
@@ -31,6 +32,7 @@
  "sent": [
   "bot_online",
   "gold_setup",
-  "gold_pre_short"
+  "gold_pre_short",
+  "gold_pre_long"
  ]
 }
