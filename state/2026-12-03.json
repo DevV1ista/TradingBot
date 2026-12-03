@@ -1,6 +1,6 @@
 {
  "gold": {
-  "status": "pending",
+  "status": "long",
   "legs": {
    "long": {
     "entry": 3680.795,
@@ -21,7 +21,7 @@
     "t": 87.47508
    }
   },
-  "checked": "2026-12-03T01:42:00-05:00",
+  "checked": "2026-12-03T01:47:00-05:00",
   "alerted": [
    "short",
    "long"
@@ -33,6 +33,7 @@
   "bot_online",
   "gold_setup",
   "gold_pre_short",
-  "gold_pre_long"
+  "gold_pre_long",
+  "gold_fill"
  ]
 }
