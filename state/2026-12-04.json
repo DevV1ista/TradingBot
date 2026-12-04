@@ -5,6 +5,8 @@
  "nas": {},
  "sent": [
   "bot_online",
-  "gold_none"
- ]
+  "gold_none",
+  "nas_pre"
+ ],
+ "nas_pred": 1
 }
