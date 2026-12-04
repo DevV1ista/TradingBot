@@ -11,14 +11,16 @@
   "t": 640.3680594308036,
   "n": 2.34,
   "upp": 2.34,
-  "status": "open",
-  "checked": "2026-12-04T09:45:00-05:00"
+  "status": "closed",
+  "checked": "2026-12-04T09:47:00-05:00",
+  "pnl": -499.4870863560231
  },
  "sent": [
   "bot_online",
   "gold_none",
   "nas_pre",
-  "nas_signal"
+  "nas_signal",
+  "nas_exit"
  ],
  "nas_pred": 1
 }
