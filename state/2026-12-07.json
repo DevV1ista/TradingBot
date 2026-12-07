@@ -39,7 +39,7 @@
   "n": 2.31,
   "upp": 2.31,
   "status": "open",
-  "checked": "2026-12-07T15:48:00-05:00"
+  "checked": "2026-12-07T15:53:00-05:00"
  },
  "sent": [
   "bot_online",
@@ -49,7 +49,8 @@
   "gold_fill",
   "gold_exit",
   "nas_pre",
-  "nas_signal"
+  "nas_signal",
+  "nas_rem"
  ],
  "nas_pred": -1
 }
