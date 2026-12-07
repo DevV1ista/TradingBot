@@ -29,13 +29,27 @@
   "atr": 121.57144601004464,
   "pnl": -478.2203999999965
  },
- "nas": {},
+ "nas": {
+  "side": -1,
+  "entry": 26488.64724813901,
+  "sl": 26704.484720237222,
+  "tp": 25841.134831844367,
+  "r": 215.83747209821428,
+  "t": 647.5124162946429,
+  "n": 2.31,
+  "upp": 2.31,
+  "status": "open",
+  "checked": "2026-12-07T09:36:00-05:00"
+ },
  "sent": [
   "bot_online",
   "gold_setup",
   "gold_pre_short",
   "gold_pre_long",
   "gold_fill",
-  "gold_exit"
- ]
+  "gold_exit",
+  "nas_pre",
+  "nas_signal"
+ ],
+ "nas_pred": -1
 }
