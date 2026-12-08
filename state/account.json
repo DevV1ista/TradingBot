@@ -2,7 +2,7 @@
  "num": 1,
  "phase": "P1",
  "start": 100000.0,
- "bal": 97526.87529723537,
+ "bal": 97824.0090909569,
  "since": "2026-11-20",
  "traded_days": [
   "2026-11-20",
@@ -28,10 +28,10 @@
  "fees": 590.0,
  "fee_refunded": false,
  "all": {
-  "trades": 20,
-  "wins": 7,
-  "pnl": -2473.1247027646505,
-  "days": 12,
+  "trades": 21,
+  "wins": 8,
+  "pnl": -2175.99090904312,
+  "days": 13,
   "accounts_lost": 0,
   "passed": 0
  }
