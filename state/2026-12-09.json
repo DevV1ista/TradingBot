@@ -50,7 +50,8 @@
   "nas_signal",
   "gold_rem",
   "gold_exit",
-  "nas_exit"
+  "nas_exit",
+  "summary"
  ],
  "nas_pred": 1
 }
