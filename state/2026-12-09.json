@@ -21,7 +21,7 @@
     "t": 89.70348
    }
   },
-  "checked": "2026-12-09T13:45:00-05:00",
+  "checked": "2026-12-09T13:50:00-05:00",
   "alerted": [
    "long"
   ],
@@ -37,7 +37,7 @@
   "n": 2.43,
   "upp": 2.43,
   "status": "open",
-  "checked": "2026-12-09T13:45:00-05:00"
+  "checked": "2026-12-09T13:50:00-05:00"
  },
  "sent": [
   "bot_online",
@@ -45,7 +45,8 @@
   "gold_pre_long",
   "gold_fill",
   "nas_pre",
-  "nas_signal"
+  "nas_signal",
+  "gold_rem"
  ],
  "nas_pred": 1
 }
