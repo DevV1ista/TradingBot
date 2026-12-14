@@ -21,13 +21,16 @@
     "t": 88.81308000000001
    }
   },
-  "checked": "2026-12-14T02:31:00-05:00",
-  "alerted": [],
+  "checked": "2026-12-14T02:36:00-05:00",
+  "alerted": [
+   "short"
+  ],
   "atr": 90.84286063058036
  },
  "nas": {},
  "sent": [
   "bot_online",
-  "gold_setup"
+  "gold_setup",
+  "gold_pre_short"
  ]
 }
