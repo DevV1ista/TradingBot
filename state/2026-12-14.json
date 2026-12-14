@@ -21,7 +21,7 @@
     "t": 88.81308000000001
    }
   },
-  "checked": "2026-12-14T11:45:00-05:00",
+  "checked": "2026-12-14T11:50:00-05:00",
   "alerted": [
    "short"
   ],
@@ -36,8 +36,9 @@
   "t": 557.0056849888392,
   "n": 2.69,
   "upp": 2.69,
-  "status": "open",
-  "checked": "2026-12-14T11:45:00-05:00"
+  "status": "closed",
+  "checked": "2026-12-14T11:46:00-05:00",
+  "pnl": -499.4484308733287
  },
  "sent": [
   "bot_online",
@@ -45,7 +46,8 @@
   "gold_pre_short",
   "gold_fill",
   "nas_pre",
-  "nas_signal"
+  "nas_signal",
+  "nas_exit"
  ],
  "nas_pred": 1
 }
