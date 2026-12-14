@@ -21,7 +21,7 @@
     "t": 88.81308000000001
    }
   },
-  "checked": "2026-12-14T13:47:00-05:00",
+  "checked": "2026-12-14T13:52:00-05:00",
   "alerted": [
    "short"
   ],
@@ -47,7 +47,8 @@
   "gold_fill",
   "nas_pre",
   "nas_signal",
-  "nas_exit"
+  "nas_exit",
+  "gold_rem"
  ],
  "nas_pred": 1
 }
