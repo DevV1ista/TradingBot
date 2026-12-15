@@ -47,7 +47,8 @@
   "nas_pre",
   "nas_signal",
   "nas_rem",
-  "nas_exit"
+  "nas_exit",
+  "summary"
  ],
  "nas_pred": -1
 }
