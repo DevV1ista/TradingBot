@@ -49,6 +49,7 @@
   "nas_signal",
   "nas_exit",
   "gold_rem",
-  "gold_exit"
+  "gold_exit",
+  "summary"
  ]
 }
