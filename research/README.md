@@ -1,7 +1,7 @@
 # Backtest behind the `momentum` strategy (31 Dec 2026)
 
 **Short version:** the new rules win more often (53 % instead of about 36 %) with roughly half the target, and
-earn about +0.1 % per week in the backtest. The edge is small and may not last.
+earn about +0.12 % per week in the backtest. The edge is small and may not last.
 
 ## Data and assumptions
 - NASDAQ-100 CFD 1-minute bars, Jan 2016 - Nov 2026 (github.com/Darthh/Nasdaq-QQQ-Options-Data).
@@ -71,6 +71,36 @@ backtest. A target of 0.5-2 % per week is not supported by anything found here.
   -0.206 R, gold -0.032 R per trade after costs. Before costs the indices show a small edge, costs eat it
   everywhere except the NASDAQ. No market was added.
 
+## Round 3: volume, VWAP, volatility index, news days (`round3/`)
+Data: VXN daily closes 2016-2026 (Darthh repo), NQ futures 1-minute volume Aug 2024 - Nov 2026
+(github.com/kfccolonel1/BARS). Free minute volume before 2024 was not available. Each feature was split into
+thirds with cut points from the training years.
+
+| Feature | Result | Used |
+|---|---|---|
+| VXN level the day before | above 30: -0.04 R (216 trades, 2016-22) and -0.23 R (26 trades, 2023-26) | **yes: no trade above 30** |
+| VXN change, VXN vs its 20-day average, VXN minus realized volatility | order of the thirds changes between periods | no |
+| Volume vs the last 20 days (whole day, last 15 minutes), volume trend | no consistent order in the two halves of 354 trades | no |
+| Price above / below VWAP | 95 % of the signals are already on the VWAP side, no information | no |
+| Size of the 08:30 news minute | best third in 2016-22 is the worst in 2023-24 | no |
+| Fed decision days | 41 trades in 11 years, sign changes | no |
+
+With the VXN filter (limits 28 to 35 all give a similar result):
+
+| Period | trades | winners | R per trade |
+|---|---|---|---|
+| 2016-18 | 460 | 53 % | +0.089 |
+| 2019-20 | 203 | 55 % | +0.089 |
+| 2021-22 | 200 | 58 % | +0.137 |
+| 2023-24 | 329 | 53 % | +0.081 |
+| 2025 | 145 | 48 % | +0.053 |
+| 2026 | 132 | 54 % | +0.098 |
+| **All** | **1469** | **54 %** | **+0.091 (t 3.7)** |
+
+134 R in total instead of 119 R with 14 % fewer trades, all 11 years positive, largest drawdown unchanged at 16 R.
+About 2.6 trades per week x 0.091 R x 0.5 % = **about +0.12 % per week**. The difference between high-VXN days and
+the rest in the unseen years has t = -1.7: a hint, not a proof. Volume is only tested on 2.3 years.
+
 ## Read this before risking money
 - The exit was chosen after seeing all years, so the table above is in-sample. The honest walk-forward figure is
   +0.05 to +0.07 R per trade.
@@ -82,5 +112,5 @@ backtest. A target of 0.5-2 % per week is not supported by anything found here.
 ## Run it again
 Clone the data repositories into `research/ext/` as `nas`, `gold2`, `gold`, install numpy, pandas, pyarrow, numba,
 scipy, scikit-learn, then run inside `research/`: `prep.py`, `search.py gold`, `search.py nas`, `an.py`, `r2.py`,
-`g2.py`, `fin.py`, `hold.py`, `pick.py`, `round2/verify_exit.py`. `parity.py 0..3` replays the real bot code:
-all 147 trades of 2026 matched the backtest in direction and outcome.
+`g2.py`, `fin.py`, `hold.py`, `pick.py`, `round2/verify_exit.py`, `round3/feat.py`. `parity.py 0..3` replays the real bot code:
+all 132 trades of 2026 matched the backtest in direction and outcome.

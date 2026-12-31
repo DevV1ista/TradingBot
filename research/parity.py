@@ -2,7 +2,7 @@ import sys,os,json,tempfile; sys.path[:0]=['.','..']
 from fin import *; import pandas as pd, watcher as W
 from datetime import timedelta, date
 from pathlib import Path
-M=Mkt('nas'); s=cands(M)['ENS r15+m10+m11']; r,x=run(M,s,.35*M.atr,.40*M.atr,T(15,59))
+M=Mkt('nas'); s=cands(M)['ENS r15+m10+m11']; r,x=run(M,s,.35*M.atr,.40*M.atr,T(15,59)); VX=np.load('round3/feat.npz')['vxn_level']; r[VX>30]=np.nan
 part=int(sys.argv[1]); tmp=Path(tempfile.mkdtemp()); K=40.
 class Fake(W.LiveData):
     def __init__(self,clock,i):
@@ -11,6 +11,7 @@ class Fake(W.LiveData):
         self.a=pd.DataFrame({'open':M.o[i],'high':M.h[i],'low':M.l[i],'close':M.c[i]},index=ix).dropna()
         dd=pd.DatetimeIndex(M.days[i-60:i]); self.dd=pd.DataFrame({'open':M.do[i-60:i],'high':M.dh[i-60:i],'low':M.dl[i-60:i],'close':M.dc[i-60:i]},index=dd)
         self.q_=self.a[self.a.index>=d.tz_localize('America/New_York')+pd.Timedelta(hours=4)]/K; self.x_=self.a.between_time('09:30','15:59'); self.x_=self.x_[self.x_.index.date==d.date()]
+    def vxn(s): return float(VX[s.i]) if np.isfinite(VX[s.i]) else None
     def qqq(s): return s.done(s.q_)
     def ndx(s): return s.done(s.x_)
     def nq(s): return (s.a+55)[s.a.index<=s.clock.now()-timedelta(minutes=11)]

@@ -3,7 +3,7 @@
 Started by self_runner.py (GitHub Actions). State lives in state/ and is committed by the runner:
 state/<date>.json (today's trades, unsent messages) and state/account.json (simulated FTMO account).
 
-SIGNAL_STRATEGY = momentum (default)  NASDAQ only, stop 0.35 / target 0.40 x daily range, about 53 % winners in the backtest
+SIGNAL_STRATEGY = momentum (default)  NASDAQ only, stop 0.35 / target 0.40 x daily range, about 54 % winners in the backtest
                   classic             the old rules: XAUUSD London breakout + NASDAQ first candle, 3-4 R targets
                   balanced | hw       older variants, kept for comparison only
 BROKER=ftmo (default): CFD prices, lots, risk = RISK_PCT (0.5) % of ACCOUNT_SIZE (100000).
@@ -232,6 +232,11 @@ class LiveData:
     def ndx_daily(self):
         return self.before_today(self._cached("ndxd", 3600, lambda: _yf("^NDX", interval="1d", period="3mo")))
 
+    def vxn(self):
+        """yesterday's close of the Nasdaq volatility index (None if unavailable)"""
+        d = self.before_today(self._cached("vxn", 3600, lambda: _yf("^VXN", interval="1d", period="1mo")))
+        return float(d["close"].iloc[-1]) if len(d) else None
+
     def nq(self):
         return self._cached("nq", 240, lambda: _yf("NQ=F", interval="1m", period="5d", prepost=True))
 
@@ -275,6 +280,7 @@ class ReplayData(LiveData):
         self._qd = _yf("QQQ", interval="1d", start=d0, end=e)
         self._nd = _yf("^NDX", interval="1d", start=d0, end=e)
         self._md = _yf("GC=F", interval="1d", start=d0, end=e)
+        self._vx = _yf("^VXN", interval="1d", start=d0, end=e)
         self._gold = None
         if local_gold is not None:  # exact spot data available on the PC (TradingLab)
             g = local_gold
@@ -302,6 +308,10 @@ class ReplayData(LiveData):
 
     def ndx_daily(self):
         return self.before_today(self._nd)
+
+    def vxn(self):
+        d = self.before_today(self._vx)
+        return float(d["close"].iloc[-1]) if len(d) else None
 
     def nq(self):
         return self.delayed(self._nq)
@@ -372,9 +382,11 @@ def gold_daily_atr(data):
 PROFILES = {
     # momentum: trade in the direction of a strong NASDAQ move. Stop and target (x daily ATR) come from a
     # 15,000-cell exit study with walk-forward check: smaller brackets (0.20 / 0.16) are a coin flip after costs.
-    # 1712 backtest trades 2016-2026 after costs: 53 % winners, +0.070 R per trade. Gold is off: 190k
+    # No trade when the volatility index VXN closed above 30 the day before (panic markets: -0.04 R in
+    # 2016-22, -0.23 R in 2023-26). Volume, VWAP and news-day filters were tested and not adopted.
+    # 1469 backtest trades 2016-2026 after costs: 54 % winners, +0.091 R per trade. Gold is off: 190k
     # tested gold variants had no small-target edge that survived in unseen years (research/README.md).
-    "momentum": dict(name="Momentum", gold="off", nas="momentum", n_tp=0.40, n_sl=0.35, g_entry_end=(14, 0)),
+    "momentum": dict(name="Momentum", gold="off", nas="momentum", n_tp=0.40, n_sl=0.35, n_vxn_max=30.0, g_entry_end=(14, 0)),
     # classic: ~40 % winners, most of them time exits at the end of the day
     "classic": dict(name="Classic", gold="range", g_tp_r=4.0, g_entry_end=(14, 0),
                     n_body=0.0, n_tp=0.75, n_sl=0.25),
@@ -865,6 +877,15 @@ class Bot:
         """entry check every 15 minutes, at most one trade per day (rules: momentum_side)"""
         done = self.s.setdefault("checks", [])
         now = self.clock.now()
+        if "vxn" not in self.s:
+            v = self.data.vxn()
+            if v is not None or self.after(9, 25):  # unavailable: trade normally
+                self.s["vxn"] = v
+            if v is not None and v > P["n_vxn_max"]:
+                self.s["nas"] = {"status": "off"}
+                self.once("nas_none", f"⚪ NASDAQ {self.day:%d.%m.}: no trade today (market too nervous: "
+                                      f"volatility index VXN {v:.0f}, limit {P['n_vxn_max']:.0f})")
+                return
         last = gm(*self.ne) - 60  # no new trade in the last hour (only matters on early-close days)
         d0 = ny_time(self.day - timedelta(days=1), 18, 0)
         for dec in (d for d in DECISIONS if d <= last and d not in done):

@@ -31,6 +31,11 @@ class FakeData(W.LiveData):
         dd = pd.bdate_range(end=day - timedelta(days=1), periods=60)
         self.dd = pd.DataFrame({"open": 27000.0, "high": 27250.0, "low": 26750.0, "close": 27000.0}, index=dd)
 
+    vix = 20.0
+
+    def vxn(self):
+        return self.vix
+
     def qqq(self):
         return self.done(self.a[self.a.index >= W.ny_time(self.day, 4, 0)] / 40)
 
@@ -96,6 +101,19 @@ class Strategy(Base):
         self.play(bot, (16, 2))
         self.assertTrue(any("no trade today (no strong move)" in m for m in self.msgs))
         self.assertFalse(any("NOW:" in m for m in self.msgs))
+
+    def test_no_trade_when_the_volatility_index_is_high(self):
+        bot = self.bot(9, 27)
+        bot.data.vix = 34.0
+        self.play(bot, (16, 2))
+        self.assertTrue(any("too nervous" in m for m in self.msgs))
+        self.assertFalse(any("NOW:" in m for m in self.msgs))
+
+    def test_missing_volatility_index_does_not_block_trading(self):
+        bot = self.bot(9, 27)
+        bot.data.vix = None
+        self.play(bot, (10, 0))
+        self.assertTrue(any("NOW:" in m for m in self.msgs))
 
     def test_late_start_never_sends_an_old_entry(self):
         bot = self.bot(14, 49)

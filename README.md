@@ -10,9 +10,10 @@ The bot sends signals; you place the orders. It also tracks a simulated FTMO acc
 - ✅ TP / ❌ SL / ⏹ time exit with the result after costs and the FTMO account status.
 - 22:00 📊 daily summary.
 
-SL is 0.35 x and TP 0.40 x the average daily range (about 155 and 175 points at the end of 2026). About 53 % winners,
+SL is 0.35 x and TP 0.40 x the average daily range (about 155 and 175 points at the end of 2026). About 54 % winners,
 a trade lasts about two hours, one in four is closed at 21:59. Gold signals are off.
-Backtest: about +0.1 % per week at 0.5 % risk. **The edge is small and may not last:** [research/README.md](research/README.md).
+No trade on days after the volatility index VXN closed above 30.
+Backtest: about +0.12 % per week at 0.5 % risk. **The edge is small and may not last:** [research/README.md](research/README.md).
 
 ## Settings (Settings → Secrets and variables → Actions)
 Secrets: `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`. All variables are optional:
