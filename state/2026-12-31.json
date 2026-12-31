@@ -5,7 +5,8 @@
  },
  "sent": [
   "bot_online",
-  "nas_none"
+  "nas_none",
+  "summary"
  ],
  "outbox": [],
  "checks": [

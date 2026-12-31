@@ -1,0 +1,27 @@
+{
+ "num": 1,
+ "phase": "P1",
+ "start": 100000.0,
+ "bal": 100000.0,
+ "since": "2026-12-31",
+ "traded_days": [],
+ "day": "2026-12-31",
+ "day_start_bal": 100000.0,
+ "status": "active",
+ "pending": null,
+ "last_payout": null,
+ "payouts": 0.0,
+ "fees": 590.0,
+ "fee_refunded": false,
+ "all": {
+  "trades": 0,
+  "wins": 0,
+  "pnl": 0.0,
+  "days": 1,
+  "accounts_lost": 0,
+  "passed": 0
+ },
+ "booked": [],
+ "strategies": {},
+ "last_eod": "2026-12-31"
+}
