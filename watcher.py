@@ -1099,6 +1099,14 @@ class Clock:
         return self.t or datetime.now(tz=NY)
 
 
+def tg_reason(r):
+    """Telegram's own explanation of a refused message (contains no secrets)"""
+    try:
+        return str(r.json().get("description", ""))[:200]
+    except Exception:
+        return ""
+
+
 def telegram(text):
     """True = delivered (or no Telegram configured), False = try again later"""
     tok, chat = os.getenv("TELEGRAM_BOT_TOKEN"), os.getenv("TELEGRAM_CHAT_ID")
@@ -1111,7 +1119,7 @@ def telegram(text):
             r = requests.post(f"https://api.telegram.org/bot{tok}/sendMessage", data=data, timeout=20)
             if r.ok:
                 return True
-            print("telegram HTTP", r.status_code)
+            print("telegram HTTP", r.status_code, tg_reason(r))
             if r.status_code == 400:  # formatting refused: send it as plain text
                 data.pop("parse_mode", None)
         except Exception as exc:

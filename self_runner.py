@@ -69,7 +69,7 @@ def telegram_status(message):
             if r.ok:
                 print("Telegram status delivered", flush=True)
                 return
-            print(f"Telegram returned HTTP {r.status_code}", flush=True)
+            print(f"Telegram returned HTTP {r.status_code}: {watcher.tg_reason(r)}", flush=True)
         except requests.RequestException as exc:
             print(f"Telegram transport error: {type(exc).__name__}", flush=True)
         if attempt < 2:
