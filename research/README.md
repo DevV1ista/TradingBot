@@ -101,6 +101,31 @@ With the VXN filter (limits 28 to 35 all give a similar result):
 About 2.6 trades per week x 0.091 R x 0.5 % = **about +0.12 % per week**. The difference between high-VXN days and
 the rest in the unseen years has t = -1.7: a hint, not a proof. Volume is only tested on 2.3 years.
 
+## Round 4: new intraday families, swing strategies, account simulation (`round4/`)
+- **New intraday families (`agentE`, about 2,500 variants):** overnight and Asian session, European open, 08:30
+  news, late-day momentum, cross-day patterns, calendar, quiet-day strategies, cross-market signals. 52 % of the
+  variants were positive in 2023-24, a coin flip. Two trend-continuation add-ons looked good until 2022 and earned
+  nothing in 2025-26. Nothing adopted.
+- **Daily / swing rules (`agentD`, about 360 variants, QQQ and NDX daily since 1999):** RSI(2), down-day streaks,
+  trend following, turn of month, day of week, gaps, shorts: nothing robust. Pre-FOMC drift has decayed. One family
+  held in design (1999-2012), validation (2013-20) and holdout (2021-26): **buy a weak close** (close in the lowest
+  20 % of the day's range, sell at the first higher close, stop 5 x daily volatility, flat over the weekend):
+  66 % winners, 963 trades, about +2 % per year at a cautious size, uncorrelated with the momentum rule (0.01).
+  Both together: +8.2 % per year in 2016-2026, largest drawdown 7.0 %, no losing year. Not built into the bot yet:
+  it needs overnight positions (Monday to Thursday).
+- **Yearly results of the momentum rule** (100k account, 0.5 % risk, `yr.py`): 2016 +4.7 %, 2017 +9.3 %, 2018 +6.4 %,
+  2019 +2.7 %, 2020 +6.4 %, 2021 +8.8 %, 2022 +4.9 %, 2023 +2.5 %, 2024 +10.8 %, 2025 +3.8 %, 2026 +6.5 %.
+- **FTMO two-step simulation (`ftmo.py`, block bootstrap of the daily results, 3-year limit):**
+
+| Risk per trade | Edge as in the backtest: pass / fail | Half the edge: pass / fail | No edge: pass / fail |
+|---|---|---|---|
+| 0.5 % | 70 % / 3 % (median 544 trading days) | 37 % / 11 % | 11 % / 33 % |
+| 0.75 % | 83 % / 11 % (319 days) | 56 % / 29 % | 26 % / 57 % |
+| 1.0 % | 79 % / 20 % (207 days) | 58 % / 40 % | 32 % / 65 % |
+| 2.0 % | 60 % / 40 % (67 days) | 47 % / 53 % | 33 % / 67 % |
+
+  More risk only helps if the edge is real. The default stays at 0.5 %.
+
 ## Read this before risking money
 - The exit was chosen after seeing all years, so the table above is in-sample. The honest walk-forward figure is
   +0.05 to +0.07 R per trade.
