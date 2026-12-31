@@ -1107,6 +1107,26 @@ def tg_reason(r):
         return ""
 
 
+_MOVED = {}  # old chat id -> new chat id (Telegram changes the id when a group becomes a supergroup)
+
+
+def tg_post(token, data, timeout=20):
+    """sendMessage that follows a group's move to a supergroup"""
+    url = f"https://api.telegram.org/bot{token}/sendMessage"
+    chat = str(data["chat_id"])
+    r = requests.post(url, data={**data, "chat_id": _MOVED.get(chat, chat)}, timeout=timeout)
+    if not r.ok and chat not in _MOVED:
+        try:
+            new = r.json().get("parameters", {}).get("migrate_to_chat_id")
+        except Exception:
+            new = None
+        if isinstance(new, int):
+            _MOVED[chat] = str(new)
+            print("telegram: the group became a supergroup - using its new chat id (update the secret TELEGRAM_CHAT_ID)")
+            r = requests.post(url, data={**data, "chat_id": str(new)}, timeout=timeout)
+    return r
+
+
 def telegram(text):
     """True = delivered (or no Telegram configured), False = try again later"""
     tok, chat = os.getenv("TELEGRAM_BOT_TOKEN"), os.getenv("TELEGRAM_CHAT_ID")
@@ -1116,7 +1136,7 @@ def telegram(text):
     data = {"chat_id": chat, "text": text, "parse_mode": "HTML"}
     for attempt in range(3):
         try:
-            r = requests.post(f"https://api.telegram.org/bot{tok}/sendMessage", data=data, timeout=20)
+            r = tg_post(tok, data)
             if r.ok:
                 return True
             print("telegram HTTP", r.status_code, tg_reason(r))

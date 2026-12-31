@@ -173,6 +173,20 @@ class Delivery(Base):
             self.assertNotIn("parse_mode", post.call_args.kwargs["data"])
 
 
+    @patch("watcher.requests.post")
+    def test_follows_a_group_that_became_a_supergroup(self, post):
+        moved = MagicMock(ok=False, status_code=400)
+        moved.json.return_value = {"ok": False, "description": "group chat was upgraded to a supergroup chat",
+                                   "parameters": {"migrate_to_chat_id": -1001234}}
+        post.side_effect = [moved, MagicMock(ok=True), MagicMock(ok=True)]
+        W._MOVED.clear()
+        with patch.dict("os.environ", {"TELEGRAM_BOT_TOKEN": "fake", "TELEGRAM_CHAT_ID": "-55"}):
+            self.assertIs(W.telegram("a"), True)
+            self.assertIs(W.telegram("b"), True)
+        self.assertEqual([c.kwargs["data"]["chat_id"] for c in post.call_args_list], ["-55", "-1001234", "-1001234"])
+        W._MOVED.clear()
+
+
 class AccountTests(Base):
     def test_trade_is_booked_once(self):
         a = W.Account(self.dir / "account.json")

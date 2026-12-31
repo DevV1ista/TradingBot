@@ -8,6 +8,7 @@ Called by watchdog.yml (GitHub schedule) and by `job=watchdog`, e.g. from an ext
 """
 import json
 import os
+import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import datetime, timedelta, timezone
@@ -51,7 +52,15 @@ def telegram(text):
     tok, chat = os.getenv("TELEGRAM_BOT_TOKEN"), os.getenv("TELEGRAM_CHAT_ID")
     if tok and chat:
         data = urllib.parse.urlencode({"chat_id": chat, "text": text}).encode()
-        urllib.request.urlopen(f"https://api.telegram.org/bot{tok}/sendMessage", data, timeout=20)
+        url = f"https://api.telegram.org/bot{tok}/sendMessage"
+        try:
+            urllib.request.urlopen(url, data, timeout=20)
+        except urllib.error.HTTPError as exc:  # group became a supergroup: Telegram tells the new chat id
+            moved = json.loads(exc.read() or b"{}").get("parameters", {}).get("migrate_to_chat_id")
+            if not moved:
+                raise
+            data = urllib.parse.urlencode({"chat_id": moved, "text": text}).encode()
+            urllib.request.urlopen(url, data, timeout=20)
 
 
 def main():

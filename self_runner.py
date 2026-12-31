@@ -61,11 +61,7 @@ def telegram_status(message):
         raise RuntimeError("Missing Telegram secrets")
     for attempt in range(3):
         try:
-            r = requests.post(
-                f"https://api.telegram.org/bot{token}/sendMessage",
-                data={"chat_id": chat_id, "text": message},
-                timeout=15,
-            )
+            r = watcher.tg_post(token, {"chat_id": chat_id, "text": message}, timeout=15)
             if r.ok:
                 print("Telegram status delivered", flush=True)
                 return
