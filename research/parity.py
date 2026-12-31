@@ -2,7 +2,7 @@ import sys,os,json,tempfile; sys.path[:0]=['.','..']
 from fin import *; import pandas as pd, watcher as W
 from datetime import timedelta, date
 from pathlib import Path
-M=Mkt('nas'); s=cands(M)['ENS r15+m10+m11']; r,x=run(M,s,.35*M.atr,.40*M.atr,T(15,59)); VX=np.load('round3/feat.npz')['vxn_level']; r[VX>30]=np.nan
+M=Mkt('nas'); s=cands(M)['ENS r15+m10+m11']; r,x=run(M,s,.25*M.atr,.30*M.atr,T(15,59)); VX=np.load('round3/feat.npz')['vxn_level']; r[VX>30]=np.nan
 part=int(sys.argv[1]); tmp=Path(tempfile.mkdtemp()); K=40.
 class Fake(W.LiveData):
     def __init__(self,clock,i):

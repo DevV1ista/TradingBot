@@ -85,9 +85,9 @@ class Strategy(Base):
         self.assertIn("✅ NASDAQ TP", text)
         self.assertIn("DAILY SUMMARY", self.msgs[-1])
         n = bot.s["nas"]
-        self.assertAlmostEqual(n["r"], 175)  # 0.35 x ATR 500
-        self.assertAlmostEqual(n["t"], 200)  # 0.40 x ATR 500
-        self.assertAlmostEqual(n["pnl"], (200 - W.COST["nas"]) * n["upp"])
+        self.assertAlmostEqual(n["r"], 125)  # 0.25 x ATR 500
+        self.assertAlmostEqual(n["t"], 150)  # 0.30 x ATR 500
+        self.assertAlmostEqual(n["pnl"], (150 - W.COST["nas"]) * n["upp"])
         self.assertEqual(sum("<b>NOW:</b>" in m for m in self.msgs), 1)  # one trade per day
 
     def test_stop_loss(self):

@@ -3,7 +3,7 @@
 Started by self_runner.py (GitHub Actions). State lives in state/ and is committed by the runner:
 state/<date>.json (today's trades, unsent messages) and state/account.json (simulated FTMO account).
 
-SIGNAL_STRATEGY = momentum (default)  NASDAQ only, stop 0.35 / target 0.40 x daily range, about 54 % winners in the backtest
+SIGNAL_STRATEGY = momentum (default)  NASDAQ only, stop 0.25 / target 0.30 x daily range, about 52 % winners in the backtest
                   classic             the old rules: XAUUSD London breakout + NASDAQ first candle, 3-4 R targets
                   balanced | hw       older variants, kept for comparison only
 BROKER=ftmo (default): CFD prices, lots, risk = RISK_PCT (0.5) % of ACCOUNT_SIZE (100000).
@@ -384,9 +384,10 @@ PROFILES = {
     # 15,000-cell exit study with walk-forward check: smaller brackets (0.20 / 0.16) are a coin flip after costs.
     # No trade when the volatility index VXN closed above 30 the day before (panic markets: -0.04 R in
     # 2016-22, -0.23 R in 2023-26). Volume, VWAP and news-day filters were tested and not adopted.
-    # 1469 backtest trades 2016-2026 after costs: 54 % winners, +0.091 R per trade. Gold is off: 190k
+    # 0.25 / 0.30 earns the same as 0.35 / 0.40 (same plateau) with half the holding time (median 54 min).
+    # 1469 backtest trades 2016-2026 after costs: 52 % winners, +0.096 R per trade. Gold is off: 190k
     # tested gold variants had no small-target edge that survived in unseen years (research/README.md).
-    "momentum": dict(name="Momentum", gold="off", nas="momentum", n_tp=0.40, n_sl=0.35, n_vxn_max=30.0, g_entry_end=(14, 0)),
+    "momentum": dict(name="Momentum", gold="off", nas="momentum", n_tp=0.30, n_sl=0.25, n_vxn_max=30.0, g_entry_end=(14, 0)),
     # classic: ~40 % winners, most of them time exits at the end of the day
     "classic": dict(name="Classic", gold="range", g_tp_r=4.0, g_entry_end=(14, 0),
                     n_body=0.0, n_tp=0.75, n_sl=0.25),
@@ -418,7 +419,7 @@ def gm(hh, mm=0):
 
 
 DECISIONS = tuple(range(gm(9, 30), gm(15, 0), 15))  # 09:30, 09:45 ... 14:45
-MAX_ENTRY_DELAY = timedelta(minutes=3)  # backtest: +0.070 R at 1 min, +0.044 R at 3 min delay
+MAX_ENTRY_DELAY = timedelta(minutes=3)  # backtest: +0.096 R at 1 min, +0.061 R at 3 min delay
 
 
 def rsi15(closes, dec, n=14):

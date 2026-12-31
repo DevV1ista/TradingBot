@@ -126,6 +126,19 @@ the rest in the unseen years has t = -1.7: a hint, not a proof. Volume is only t
 
   More risk only helps if the edge is real. The default stays at 0.5 %.
 
+## Final stop and target: 0.25 / 0.30 (`round4/dur.py`)
+With the VXN filter, on the same plateau as 0.35 / 0.40 but half as long in the market:
+
+| SL / TP (x ATR) | 2026 median in points | winners | R per trade | total | median holding time | closed within 1 h | 3 min late |
+|---|---|---|---|---|---|---|---|
+| 0.35 / 0.40 | 146 / 167 | 54 % | +0.091 | 134 R | 116 min | 32 % | +0.056 |
+| **0.25 / 0.30** | **105 / 125** | **52 %** | **+0.096** | **141 R** | **54 min** | **53 %** | **+0.061** |
+| 0.20 / 0.20 | 84 / 84 | 55 % | +0.079 | 116 R | 24 min | 76 % | -0.013 |
+| 0.20 / 0.16 | 84 / 67 | 60 % | +0.051 | 75 R | 19 min | 82 % | -0.004 |
+
+The two smallest brackets lose their edge when the entry is 3 minutes late. Tables in the sections above were
+computed with 0.35 / 0.40.
+
 ## Read this before risking money
 - The exit was chosen after seeing all years, so the table above is in-sample. The honest walk-forward figure is
   +0.05 to +0.07 R per trade.
