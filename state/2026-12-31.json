@@ -1,8 +1,11 @@
 {
  "gold": {},
- "nas": {},
+ "nas": {
+  "status": "off"
+ },
  "sent": [
-  "bot_online"
+  "bot_online",
+  "nas_none"
  ],
  "outbox": [],
  "checks": [
