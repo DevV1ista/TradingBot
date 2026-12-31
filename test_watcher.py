@@ -89,6 +89,13 @@ class Strategy(Base):
         self.assertAlmostEqual(n["t"], 150)  # 0.30 x ATR 500
         self.assertAlmostEqual(n["pnl"], (150 - W.COST["nas"]) * n["upp"])
         self.assertEqual(sum("<b>NOW:</b>" in m for m in self.msgs), 1)  # one trade per day
+        rows = (self.dir / "trades.csv").read_text().splitlines()
+        self.assertEqual(len(rows), 2)
+        self.assertIn(",nas,Momentum,long,", rows[1])
+        log = (self.dir / "logs" / "2026-12.log").read_text()
+        self.assertIn("NOW: NASDAQ BUY", log)
+        self.assertNotIn("<b>", log)
+        self.assertEqual(len(log.splitlines()), len(self.msgs))
 
     def test_stop_loss(self):
         bot = self.bot(9, 27, start=(8, 30), stop=(9, 31), slope=2.0, after=-3.0)

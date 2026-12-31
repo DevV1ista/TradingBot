@@ -51,7 +51,7 @@ def poll_seconds(now, bot):
 def fingerprint(bot):
     """what must reach GitHub soon: sent and waiting messages and trade status (not the scan position)"""
     s = bot.s
-    return json.dumps([s["sent"], s.get("outbox"), s.get("checks"), s["gold"].get("status"), s["nas"].get("status")])
+    return json.dumps([s["sent"], s.get("outbox"), s.get("checks"), s.get("missed"), s["gold"].get("status"), s["nas"].get("status")])
 
 
 def telegram_status(message):
@@ -79,6 +79,7 @@ def telegram_status(message):
 
 def notify(message):
     """status messages must never stop the trading chain (Telegram can be briefly unreachable)"""
+    watcher.log_line(watcher.STATE_DIR, message)
     try:
         telegram_status(message)
     except Exception as exc:
@@ -123,7 +124,7 @@ def run_service(seconds, initial=False):
     if initial:
         now_ch = datetime.now(tz=CH)
         market = "trading hours" if segment_at(now_ch) else "waiting for trading hours"
-        notify(f"Trading bot started ({now_ch:%d.%m.%Y %H:%M} CH). Status: {market}. Strategy: {watcher.P['name']}. Auto-restart active.")
+        notify(f"Trading bot {watcher.VERSION} started ({now_ch:%d.%m.%Y %H:%M} CH). Status: {market}. Strategy: {watcher.P['name']}. Auto-restart active.")
     try:
         while time.monotonic() < deadline:
             now = datetime.now(tz=NY)
@@ -143,7 +144,7 @@ def run_service(seconds, initial=False):
                         traceback.print_exc()
                     bot = Bot(LiveData(clock), clock, telegram, now.date())
                     if "bot_online" not in bot.s["sent"]:
-                        notify(f"Trading bot is watching {now:%d.%m.%Y}. Strategy: {watcher.P['name']} ({'NASDAQ + XAUUSD' if watcher.GOLD_ON else 'NASDAQ only'}).")
+                        notify(f"Trading bot {watcher.VERSION} is watching {now:%d.%m.%Y}. Strategy: {watcher.P['name']} ({'NASDAQ + XAUUSD' if watcher.GOLD_ON else 'NASDAQ only'}).")
                         bot.s["sent"].append("bot_online")
                         bot.save()
                     print(f"Monitoring NY day {now.date()} / segment {segment}", flush=True)

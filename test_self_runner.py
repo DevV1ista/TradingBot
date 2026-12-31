@@ -50,6 +50,7 @@ class AutoRunnerTests(unittest.TestCase):
         self_runner.checkpoint()
         self.assertEqual(run.call_count, 2)
 
+    @patch("self_runner.watcher.log_line", new=MagicMock())
     @patch("self_runner.catch_up", new=MagicMock())
     @patch("self_runner.checkpoint")
     @patch("self_runner.telegram_status")
@@ -93,6 +94,7 @@ class AutoRunnerTests(unittest.TestCase):
             data = git("--git-dir", str(remote), "show", "main:state/checkpoint.json")
             self.assertEqual(data.stdout.decode(), '{"ok":true}')
 
+    @patch("self_runner.watcher.log_line", new=MagicMock())
     @patch("self_runner.catch_up", new=MagicMock())
     @patch("self_runner.checkpoint")
     @patch("self_runner.time.sleep")
@@ -113,6 +115,7 @@ class AutoRunnerTests(unittest.TestCase):
         warnings = [c for c in send.call_args_list if "price data unavailable" in c.args[0]]
         self.assertEqual(len(warnings), 1)
 
+    @patch("self_runner.watcher.log_line", new=MagicMock())
     @patch("self_runner.catch_up", new=MagicMock())
     @patch("self_runner.checkpoint")
     @patch("self_runner.time.sleep")
@@ -132,6 +135,7 @@ class AutoRunnerTests(unittest.TestCase):
         self.assertEqual(sum("unavailable" in t for t in texts), 1)
         self.assertEqual(sum("is back" in t for t in texts), 1)
 
+    @patch("self_runner.watcher.log_line", new=MagicMock())
     @patch("self_runner.catch_up", new=MagicMock())
     @patch("self_runner.checkpoint")
     @patch("self_runner.time.sleep")

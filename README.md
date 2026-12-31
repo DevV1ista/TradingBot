@@ -35,5 +35,10 @@ Phase 1 +10 %, phase 2 +5 %, at least 4 trading days each, max daily loss 5 %, m
 ## Prices
 QQQ 1-minute prices scaled to the Nasdaq-100 index. TP and SL alerts are estimates: your platform decides.
 
+## Logs and history
+- `state/logs/<month>.log`: every message the bot sent, with Swiss time.
+- `state/trades.csv`: every closed trade (entry, SL, TP, lots, result, balance).
+- `state/v1/`: archive of bot v1. The account was reset to $100,000 on 31 Dec 2026; this bot is **v2**.
+
 ## Operation
 See [SELF_RUNNING.md](SELF_RUNNING.md). Tests: `python -m unittest test_watcher test_self_runner`.

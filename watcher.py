@@ -19,6 +19,7 @@ import argparse
 import json
 import math
 import os
+import re
 import sys
 import time
 import traceback
@@ -40,6 +41,7 @@ def env(name, default):
     return os.getenv(name) or default
 
 
+VERSION = "v2"  # v1 = first-candle + gold breakout (20 Nov - 31 Dec 2026), archived in state/v1/
 BROKER = env("BROKER", "ftmo").lower()
 FTMO = BROKER == "ftmo"
 ACCOUNT_SIZE = float(env("ACCOUNT_SIZE", "100000"))
@@ -127,6 +129,19 @@ def write_json(path, obj):
     tmp = path.with_suffix(".tmp")
     tmp.write_text(json.dumps(obj, indent=1))
     tmp.replace(path)
+
+
+def log_line(folder, text, when=None):
+    """state/logs/<month>.log: every message and event with Swiss time, one line each"""
+    try:
+        when = (when or datetime.now(tz=NY)).astimezone(CH)
+        path = folder / "logs" / f"{when:%Y-%m}.log"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        flat = re.sub(r"<[^>]+>", "", text).replace("\n", " | ")
+        with path.open("a", encoding="utf-8") as f:
+            f.write(f"[{when:%Y-%m-%d %H:%M:%S} CH] {flat}\n")
+    except OSError as exc:
+        print("log error", exc)
 
 
 def usd(x):
@@ -648,6 +663,7 @@ class Bot:
             return False
         # record first, deliver second: a message is either delivered or stays in the outbox, never lost
         self.s["sent"].append(key)
+        log_line(self.dir, text, self.clock.now())
         self.s.setdefault("outbox", []).append({"text": text, "at": self.clock.now().isoformat(), "entry": entry})
         self.save()
         self.flush()
@@ -682,8 +698,27 @@ class Bot:
         """result line + (FTMO) account block, only used when a trade closes"""
         if not FTMO:
             return f"Result Lucid 50K: <b>{usd(pnl)}</b>{' 🎉' if pnl > 0 else ''}"
+        new_trade = f"{self.day}-{market}" not in self.acct.ensure(self.day).get("booked", [])
         old, new, event = self.acct.apply(self.day, pnl, market, self.s[market].get("strategy", "Classic"))  # no name: opened before the change
+        if new_trade:
+            self.journal(market, pnl, new)
         return f"Result: <b>{usd(pnl)}</b>{' 🎉' if pnl > 0 else ''}\n{LINE}\n{self.acct.block(self.day, old, event)}"
+
+    def journal(self, market, pnl, balance):
+        """state/trades.csv: one line per closed trade"""
+        t = self.s[market]
+        leg = t["legs"][t["side"]] if "legs" in t else t
+        side = t["side"] if isinstance(t.get("side"), str) else ("long" if t.get("side", 0) > 0 else "short")
+        path = self.dir / "trades.csv"
+        try:
+            new = not path.exists()
+            with path.open("a", encoding="utf-8") as f:
+                if new:
+                    f.write("date,closed_ch,market,strategy,side,entry,sl,tp,lots,pnl_usd,balance\n")
+                f.write(f"{self.day},{self.clock.now().astimezone(CH):%H:%M},{market},{t.get('strategy', '')},{side},"
+                        f"{leg['entry']:.1f},{leg['sl']:.1f},{leg['tp']:.1f},{leg['n']},{pnl:.2f},{balance:.2f}\n")
+        except (OSError, KeyError) as exc:
+            print("journal error", exc)
 
     # ------------------------------------------------------------------ gold (XAUUSD)
     def gold_setup(self):
@@ -781,7 +816,7 @@ class Bot:
                 if hit_sl or hit_tp:
                     px = leg["sl"] if hit_sl else leg["tp"]
                     pnl = ((px - leg["entry"]) * sg - COST["gold"]) * leg["upp"]
-                    g |= {"status": "closed", "pnl": pnl}
+                    g |= {"status": "closed", "pnl": pnl, "side": g["status"]}
                     self.save()
                     if "gold_exit" not in self.s["sent"]:
                         self.once("gold_exit", f"{'❌ XAUUSD SL' if hit_sl else '✅ XAUUSD TP'} {fmt(px)} ({self.at(t)} CH){self.late(t)}\n{self.result(pnl, 'gold')}")
@@ -804,7 +839,7 @@ class Bot:
             if self.after(*minus10(self.ge)):
                 self.once("gold_rem", f"⏰ Close XAUUSD in 10 min ({ch(self.day, *self.ge)} CH)\ncurrently about {usd(now_pnl)}")
             if self.after(*self.ge):
-                g |= {"status": "closed", "pnl": now_pnl}
+                g |= {"status": "closed", "pnl": now_pnl, "side": g["status"]}
                 self.save()
                 if "gold_exit" not in self.s["sent"]:
                     self.once("gold_exit", f"⏹ CLOSE XAUUSD NOW at about {fmt(price)}\n{self.result(now_pnl, 'gold')}")
@@ -987,7 +1022,7 @@ class Bot:
             return
         g, n = self.s["gold"].get("pnl"), self.s["nas"].get("pnl")
         res = [x for x in (g, n) if x is not None]
-        lines = [f"📊 DAILY SUMMARY {self.day:%d.%m.}"]
+        lines = [f"📊 DAILY SUMMARY {self.day:%d.%m.} · bot {VERSION}"]
         for m, label in (("gold", "XAUUSD"), ("nas", "NASDAQ")):
             if self.s[m].get("status") == "unknown":
                 lines.append(f"{label}: result unknown (no price data) – check your platform")
