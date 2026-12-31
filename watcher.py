@@ -3,7 +3,7 @@
 Started by self_runner.py (GitHub Actions). State lives in state/ and is committed by the runner:
 state/<date>.json (today's trades, unsent messages) and state/account.json (simulated FTMO account).
 
-SIGNAL_STRATEGY = momentum (default)  NASDAQ only, small stop + small target, about 59 % winners in the backtest
+SIGNAL_STRATEGY = momentum (default)  NASDAQ only, stop 0.35 / target 0.40 x daily range, about 53 % winners in the backtest
                   classic             the old rules: XAUUSD London breakout + NASDAQ first candle, 3-4 R targets
                   balanced | hw       older variants, kept for comparison only
 BROKER=ftmo (default): CFD prices, lots, risk = RISK_PCT (0.5) % of ACCOUNT_SIZE (100000).
@@ -370,10 +370,11 @@ def gold_daily_atr(data):
 
 # ===================================================================================== strategies
 PROFILES = {
-    # momentum: trade in the direction of a strong NASDAQ move, small stop and target (x daily ATR).
-    # 1712 backtest trades 2016-2026 after costs: 59 % winners, +0.036 R per trade. Gold is off: 190k
+    # momentum: trade in the direction of a strong NASDAQ move. Stop and target (x daily ATR) come from a
+    # 15,000-cell exit study with walk-forward check: smaller brackets (0.20 / 0.16) are a coin flip after costs.
+    # 1712 backtest trades 2016-2026 after costs: 53 % winners, +0.070 R per trade. Gold is off: 190k
     # tested gold variants had no small-target edge that survived in unseen years (research/README.md).
-    "momentum": dict(name="Momentum", gold="off", nas="momentum", n_tp=0.16, n_sl=0.20, g_entry_end=(14, 0)),
+    "momentum": dict(name="Momentum", gold="off", nas="momentum", n_tp=0.40, n_sl=0.35, g_entry_end=(14, 0)),
     # classic: ~40 % winners, most of them time exits at the end of the day
     "classic": dict(name="Classic", gold="range", g_tp_r=4.0, g_entry_end=(14, 0),
                     n_body=0.0, n_tp=0.75, n_sl=0.25),
@@ -405,7 +406,7 @@ def gm(hh, mm=0):
 
 
 DECISIONS = tuple(range(gm(9, 30), gm(15, 0), 15))  # 09:30, 09:45 ... 14:45
-MAX_ENTRY_DELAY = timedelta(minutes=2)  # later entries lose the edge in the backtest
+MAX_ENTRY_DELAY = timedelta(minutes=3)  # backtest: +0.070 R at 1 min, +0.044 R at 3 min delay
 
 
 def rsi15(closes, dec, n=14):

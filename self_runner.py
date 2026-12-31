@@ -44,7 +44,7 @@ def poll_seconds(now, bot):
     if bot is None or not watcher.MOMENTUM or bot.s["nas"].get("status"):
         return POLL_SECONDS
     minute = now.hour * 60 + now.minute + now.second / 60
-    near = (minute + 2.6) % 15 < 4.6  # from 2.6 min before to 2 min after a quarter hour
+    near = (minute + 2.6) % 15 < 5.6  # from 2.6 min before to 3 min after a quarter hour
     return FAST_POLL_SECONDS if 9 * 60 + 27 <= minute <= 14 * 60 + 48 and near else POLL_SECONDS
 
 

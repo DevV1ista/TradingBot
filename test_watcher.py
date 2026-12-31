@@ -80,9 +80,9 @@ class Strategy(Base):
         self.assertIn("✅ NASDAQ TP", text)
         self.assertIn("DAILY SUMMARY", self.msgs[-1])
         n = bot.s["nas"]
-        self.assertAlmostEqual(n["r"], 100)  # 0.20 x ATR 500
-        self.assertAlmostEqual(n["t"], 80)   # 0.16 x ATR 500
-        self.assertAlmostEqual(n["pnl"], (80 - W.COST["nas"]) * n["upp"])
+        self.assertAlmostEqual(n["r"], 175)  # 0.35 x ATR 500
+        self.assertAlmostEqual(n["t"], 200)  # 0.40 x ATR 500
+        self.assertAlmostEqual(n["pnl"], (200 - W.COST["nas"]) * n["upp"])
         self.assertEqual(sum("<b>NOW:</b>" in m for m in self.msgs), 1)  # one trade per day
 
     def test_stop_loss(self):
@@ -98,7 +98,7 @@ class Strategy(Base):
         self.assertFalse(any("NOW:" in m for m in self.msgs))
 
     def test_late_start_never_sends_an_old_entry(self):
-        bot = self.bot(14, 48)
+        bot = self.bot(14, 49)
         self.play(bot, (16, 2))
         self.assertFalse(any("NOW:" in m for m in self.msgs))
         self.assertTrue(any("checks missed" in m for m in self.msgs))
@@ -213,7 +213,7 @@ class Runner(unittest.TestCase):
     def test_fast_polling_only_around_decisions(self):
         bot = MagicMock(s={"nas": {}})
         at = lambda h, m: self_runner.poll_seconds(W.ny_time(DAY, h, m, 0), bot)
-        self.assertEqual([at(9, 28), at(9, 45), at(9, 46), at(9, 50), at(15, 0)], [5, 5, 5, 30, 30])
+        self.assertEqual([at(9, 28), at(9, 45), at(9, 47), at(9, 50), at(15, 0)], [5, 5, 5, 30, 30])
         bot.s["nas"] = {"status": "open"}
         self.assertEqual(at(9, 45), 30)
 

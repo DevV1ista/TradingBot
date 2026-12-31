@@ -6,12 +6,13 @@ The bot sends signals; you place the orders. It also tracks a simulated FTMO acc
 - 15:00 the bot reports that it is watching the market.
 - 15:28 - 20:45 it checks every 15 minutes for a strong move. At most **one trade per day**, about 3 per week.
 - 🔮 **GET READY** up to two minutes before a possible signal.
-- 🟢 / 🔴 **NOW** with entry, TP, SL and lots. **Enter within 2 minutes or skip the trade.**
+- 🟢 / 🔴 **NOW** with entry, TP, SL and lots. **Enter within 3 minutes or skip the trade.**
 - ✅ TP / ❌ SL / ⏹ time exit with the result after costs and the FTMO account status.
 - 22:00 📊 daily summary.
 
-TP and SL are 0.16 x and 0.20 x the average daily range. Most trades finish within an hour. Gold signals are off.
-Results, method and limits: [research/README.md](research/README.md). **The edge is small and not proven.**
+SL is 0.35 x and TP 0.40 x the average daily range (about 155 and 175 points at the end of 2026). About 53 % winners,
+a trade lasts about two hours, one in four is closed at 21:59. Gold signals are off.
+Backtest: about +0.1 % per week at 0.5 % risk. **The edge is small and may not last:** [research/README.md](research/README.md).
 
 ## Settings (Settings → Secrets and variables → Actions)
 Secrets: `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`. All variables are optional:

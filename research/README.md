@@ -1,7 +1,7 @@
 # Backtest behind the `momentum` strategy (31 Dec 2026)
 
-**Short version:** the new rules win more often with a much smaller target, but the edge is small and not
-statistically proven. Treat it as roughly break-even until live results say otherwise.
+**Short version:** the new rules win more often (53 % instead of about 36 %) with roughly half the target, and
+earn about +0.1 % per week in the backtest. The edge is small and may not last.
 
 ## Data and assumptions
 - NASDAQ-100 CFD 1-minute bars, Jan 2016 - Nov 2026 (github.com/Darthh/Nasdaq-QQQ-Options-Data).
@@ -20,44 +20,67 @@ statistically proven. Treat it as roughly break-even until live results say othe
 92 % of the gold winners and 63 % of the NASDAQ winners were time exits. The gold target was reached in 3 % of trades.
 
 ## What was tested
-About 325,000 variants: range breakouts and fades, time-of-day momentum and reversal, mean reversion, pullbacks,
+Round 1, about 325,000 variants: range breakouts and fades, time-of-day momentum and reversal, mean reversion, pullbacks,
 previous-day levels, RSI, gaps, trend filters, plus a walk-forward prediction model (no better than simple rules).
 Selection used 2016-2022, validation 2023-2024, final test 2025-2026.
 - **Gold:** results of 2016-22 said nothing about 2023-24 (rank correlation -0.05). No small-target variant survived. Gold is off.
 - **NASDAQ:** strong moves tend to continue the same day (rank correlation +0.42).
 
-## The chosen rule
+## The rule
 At most one trade per day, first match wins, checked every 15 minutes 09:30-14:45 New York:
 1. 15-minute RSI(14) above 80 (buy) or below 20 (sell)
 2. 10:00: move of the last hour larger than 0.2 x daily ATR
 3. 11:00: move since the open larger than 0.2 x ATR and in the direction of the 20-day trend
 
-Stop 0.20 x ATR, target 0.16 x ATR (old: 0.25 / 0.75).
+**Stop 0.35 x ATR, target 0.40 x ATR, time exit 15:59** (old rules: 0.25 / 0.75).
 
-| Period | trades | winners | R per trade |
-|---|---|---|---|
-| 2016-18 | 474 | 57 % | +0.005 |
-| 2019-20 | 288 | 61 % | +0.071 |
-| 2021-22 | 318 | 61 % | +0.065 |
-| 2023-24 | 329 | 59 % | +0.033 |
-| 2025 | 156 | 58 % | +0.025 |
-| 2026 | 147 | 58 % | +0.025 |
-| **All** | **1712** | **59 %** | **+0.036** |
+| Period | trades | winners | R per trade (entry 1 min late) | 3 min late |
+|---|---|---|---|---|
+| 2016-18 | 474 | 52 % | +0.065 | +0.061 |
+| 2019-20 | 288 | 55 % | +0.087 | +0.077 |
+| 2021-22 | 318 | 55 % | +0.069 | +0.062 |
+| 2023-24 | 329 | 53 % | +0.081 | +0.000 |
+| 2025 | 156 | 47 % | +0.036 | -0.012 |
+| 2026 | 147 | 52 % | +0.062 | +0.039 |
+| **All** | **1712** | **53 %** | **+0.070 (t 3.0)** | +0.044 |
 
-2 % of the winners are time exits, the median holding time is 20 minutes, the largest drawdown was 23.5 R
-(old NASDAQ rule: 59.8 R).
+Positive in all 11 years. 37 % of trades hit the target, 38 % the stop, 25 % are closed at 15:59. Median holding
+time 115 minutes. Largest drawdown 16 R (8 % of the account at 0.5 % risk), longest losing streak 10.
+With the real, higher costs of the older years: +0.059 R.
+
+**In money:** about 3 trades per week x 0.070 R x 0.5 % risk = **about +0.1 % per week** (5 % per year) in the
+backtest. A target of 0.5-2 % per week is not supported by anything found here.
+
+## How stop and target were chosen (round 2, `round2/agentA`)
+- Path study: after the entry the edge is a slow drift over about four hours (+0.05 ATR to the close, t 3.6).
+  +0.16 ATR and -0.16 ATR are each touched on about 70 % of days within half an hour, so a 0.20 / 0.16 bracket is
+  close to a coin flip decided by noise, and its edge was gone at a 3-minute entry delay.
+- 15,120 exit combinations (stop, target, time stop, break-even, trailing, volatility units). Time stops,
+  break-even and trailing were not robust. With a stop of 0.16 ATR or less, every combination with at least 55 %
+  winners earned about zero or less.
+- Walk-forward (each year chosen from earlier years only, 2019-2026): +0.047 to +0.070 R per trade, t 2.1-2.5.
+  The gain over the first exit is real in direction but not statistically significant (t below 1).
+- 0.35 / 0.40 sits on a plateau: 0.30/0.40 +0.069, 0.40/0.40 +0.061, 0.35/0.30 +0.053, 0.35/0.50 +0.074.
+- More winners cost profit: 0.40 / 0.20 wins 68 % but earns +0.038 R, lost money in 2025 and fails with late
+  entries. No target at all earns the most (+0.123 R) with 44 % winners.
+
+## What else was tested in round 2
+- **More and better entries (`round2/agentB`, about 1,200 variants):** a long-only rule at the day's high looked
+  much better through 2024 (+0.10 R, 62 % winners) and then made +0.005 R in 2025-26. Not adopted.
+- **Other markets with the unchanged rule (`round2/agentC`):** S&P 500 -0.021 R, DAX -0.008 R, Euro Stoxx 50
+  -0.206 R, gold -0.032 R per trade after costs. Before costs the indices show a small edge, costs eat it
+  everywhere except the NASDAQ. No market was added.
 
 ## Read this before risking money
-- **The strict final test failed for the first choice.** A slightly wider version (stop 0.25, target 0.20) was fixed
-  before looking at 2025-26 and then made -0.027 R per trade (54 % winners). The final stop and target were chosen
-  after seeing that, so 2025-26 is no independent proof for them.
-- t = 1.7: the total result could still be luck.
-- With the real, higher costs of the older years the average is +0.015 R.
-- Speed matters: +0.036 R at 1 minute delay, +0.019 R at 2 minutes, -0.016 R at 3 minutes.
-- The old rules made more in 2025-26, a strongly trending period, with far fewer winners.
+- The exit was chosen after seeing all years, so the table above is in-sample. The honest walk-forward figure is
+  +0.05 to +0.07 R per trade.
+- The rule does not work on other markets after costs, and the entry edge has been shrinking since 2022.
+  It may be gone or partly luck.
+- An earlier version (stop 0.25, target 0.20) was fixed before looking at 2025-26 and made -0.027 R there.
+- The old first-candle rule made more in 2025-26, a strongly trending period, with 39 % winners.
 
 ## Run it again
 Clone the data repositories into `research/ext/` as `nas`, `gold2`, `gold`, install numpy, pandas, pyarrow, numba,
 scipy, scikit-learn, then run inside `research/`: `prep.py`, `search.py gold`, `search.py nas`, `an.py`, `r2.py`,
-`g2.py`, `fin.py`, `hold.py`, `pick.py`. `parity.py 0..3` replays the real bot code: all 147 trades of 2026
-matched the backtest in direction and outcome.
+`g2.py`, `fin.py`, `hold.py`, `pick.py`, `round2/verify_exit.py`. `parity.py 0..3` replays the real bot code:
+all 147 trades of 2026 matched the backtest in direction and outcome.
