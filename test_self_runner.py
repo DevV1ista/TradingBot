@@ -22,7 +22,7 @@ class AutoRunnerTests(unittest.TestCase):
         for hour, minute, expected in samples:
             with self.subTest(hour=hour, minute=minute):
                 self.assertEqual(
-                    self_runner.segment_at(datetime(2026, 11, 20, hour, minute, tzinfo=NY)),
+                    self_runner.segment_at(datetime(2026, 11, 20, hour, minute, tzinfo=NY), gold=True),
                     expected,
                 )
 
@@ -50,6 +50,7 @@ class AutoRunnerTests(unittest.TestCase):
         self_runner.checkpoint()
         self.assertEqual(run.call_count, 2)
 
+    @patch("self_runner.catch_up", new=MagicMock())
     @patch("self_runner.checkpoint")
     @patch("self_runner.telegram_status")
     @patch("self_runner.time.sleep")
@@ -92,6 +93,7 @@ class AutoRunnerTests(unittest.TestCase):
             data = git("--git-dir", str(remote), "show", "main:state/checkpoint.json")
             self.assertEqual(data.stdout.decode(), '{"ok":true}')
 
+    @patch("self_runner.catch_up", new=MagicMock())
     @patch("self_runner.checkpoint")
     @patch("self_runner.time.sleep")
     @patch("self_runner.time.monotonic")
@@ -103,14 +105,15 @@ class AutoRunnerTests(unittest.TestCase):
         calls = iter(range(10000))
         monotonic.side_effect = lambda: next(calls)
         with patch("self_runner.Bot") as bot_type:
-            bot_type.return_value.s = {"sent": ["bot_online"]}
+            bot_type.return_value.s = {"sent": ["bot_online"], "gold": {}, "nas": {}}
             bot_type.return_value.tick.side_effect = RuntimeError("data source offline")
             self_runner.run_service(300)  # no exception
             self.assertGreater(bot_type.return_value.tick.call_count, 30)
             bot_type.return_value.save.assert_called()
-        warnings = [c for c in send.call_args_list if "Kursdaten" in c.args[0]]
+        warnings = [c for c in send.call_args_list if "price data unavailable" in c.args[0]]
         self.assertEqual(len(warnings), 1)
 
+    @patch("self_runner.catch_up", new=MagicMock())
     @patch("self_runner.checkpoint")
     @patch("self_runner.time.sleep")
     @patch("self_runner.time.monotonic")
@@ -122,13 +125,14 @@ class AutoRunnerTests(unittest.TestCase):
         monotonic.side_effect = lambda: next(calls)
         outcomes = [RuntimeError("offline")] * 12 + [None] * 500
         with patch("self_runner.Bot") as bot_type:
-            bot_type.return_value.s = {"sent": ["bot_online"]}
+            bot_type.return_value.s = {"sent": ["bot_online"], "gold": {}, "nas": {}}
             bot_type.return_value.tick.side_effect = outcomes
             self_runner.run_service(200)
         texts = [c.args[0] for c in send.call_args_list]
-        self.assertEqual(sum("nicht verfügbar" in t for t in texts), 1)
-        self.assertEqual(sum("wieder da" in t for t in texts), 1)
+        self.assertEqual(sum("unavailable" in t for t in texts), 1)
+        self.assertEqual(sum("is back" in t for t in texts), 1)
 
+    @patch("self_runner.catch_up", new=MagicMock())
     @patch("self_runner.checkpoint")
     @patch("self_runner.time.sleep")
     @patch("self_runner.time.monotonic")
@@ -139,7 +143,7 @@ class AutoRunnerTests(unittest.TestCase):
         calls = iter(range(10000))
         monotonic.side_effect = lambda: next(calls)
         with patch("self_runner.Bot") as bot_type:
-            bot_type.return_value.s = {"sent": []}
+            bot_type.return_value.s = {"sent": [], "gold": {}, "nas": {}}
             self_runner.run_service(100, initial=True)  # no exception
             bot_type.return_value.tick.assert_called()
         checkpoint.assert_called()

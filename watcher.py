@@ -1,33 +1,33 @@
-"""All-day trading watcher -> Telegram. XAUUSD (London breakout) + NASDAQ (5-min opening range).
+"""All-day trading watcher -> Telegram signals (English). NASDAQ momentum bursts; XAUUSD optional.
 
-Runs in three segments per day (GitHub Actions, each < 6 h). State lives in state/ and is committed
-by the workflow between segments: state/<date>.json (today's orders) and state/account.json (the
-simulated prop account: balance, account number, phase, payouts, all-time statistics).
+Started by self_runner.py (GitHub Actions). State lives in state/ and is committed by the runner:
+state/<date>.json (today's trades, unsent messages) and state/account.json (simulated FTMO account).
 
-BROKER=ftmo (default): CFD prices (XAUUSD spot, US100 = Nasdaq-100 index), position size in lots,
-                       risk = RISK_PCT (0.5) % of ACCOUNT_SIZE (100000), FTMO 2-step account tracking.
+SIGNAL_STRATEGY = momentum (default)  NASDAQ only, small stop + small target, about 59 % winners in the backtest
+                  classic             the old rules: XAUUSD London breakout + NASDAQ first candle, 3-4 R targets
+                  balanced | hw       older variants, kept for comparison only
+BROKER=ftmo (default): CFD prices, lots, risk = RISK_PCT (0.5) % of ACCOUNT_SIZE (100000).
 BROKER=lucid:          futures prices (MGC / MNQ estimates), micro contracts, RISK_USD (300).
-STRATEGY = classic (default for ftmo, ~40 % winners, big wins) | balanced (~60 %) | hw (~70 %)
 
-Live prices (free): QQQ 1-min (real-time) scaled to the Nasdaq-100 index (^NDX, real-time) or to
-NQ futures; gold = Coinbase PAXG 1-min + basis to the Swissquote spot quote (FTMO) or to MGC futures.
-Orders are executed by YOUR broker at the exact levels; these alerts are informational.
+Prices are free estimates: QQQ 1-min (real-time) scaled to the Nasdaq-100 index; gold = Coinbase PAXG +
+Swissquote spot basis. The TP/SL in YOUR platform decide; the alerts are informational.
+Backtest and all numbers: research/README.md
 
-  python watcher.py --segment 1 --slot est                 (GitHub; slot = winter/summer cron)
-  python watcher.py --replay 2026-11-12 --to 2026-11-17    (simulate past days, prints only)
+  python watcher.py --replay 2026-12-14 --to 2026-12-18    (simulate past days, prints only)
 """
 import argparse
 import json
 import math
 import os
-import subprocess
 import sys
 import time
 import traceback
 from datetime import date, datetime, timedelta
+from functools import lru_cache
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+import numpy as np
 import pandas as pd
 import requests
 import yfinance as yf
@@ -51,26 +51,69 @@ FEE = float(env("FEE_USD", "590"))
 USD_PER_UNIT = {"gold": float(env("LOT_USD_XAU", "100")) if FTMO else 10.0,
                 "nas": float(env("LOT_USD_US100", "1")) if FTMO else 2.0}
 STEP = 0.01 if FTMO else 1.0
-QTY_WORD = "Lots" if FTMO else "Menge"
+QTY_WORD = "Lots" if FTMO else "Qty"
+# round-trip cost (spread + slippage) in price points, booked on every simulated trade
+COST = {"gold": float(env("COST_XAU", "0.8")), "nas": float(env("COST_US100", "2.5"))}
 LINE = "━━━━━━━━━━━━━━━"
 STATE_DIR = Path(__file__).parent / "state"
 SEGMENTS = {1: ((0, 50), (5, 40)), 2: ((5, 40), (11, 0)), 3: ((11, 0), (16, 5))}  # New York time, each < 6 h
 
-# US market calendar (NYSE): closed days, 13:00 early closes. Gold (CME) also closes early on US
-# holidays and is closed on Christmas / New Year / Good Friday.
-US_CLOSED = {date.fromisoformat(d) for d in (
-    "2026-11-26", "2026-12-25", "2027-01-01", "2027-01-18", "2027-02-15", "2027-03-26", "2027-05-31",
-    "2027-06-18", "2027-07-05", "2027-09-06", "2027-11-25", "2027-12-24")}
-US_EARLY = {date.fromisoformat(d) for d in ("2026-11-27", "2026-12-24", "2027-11-26")}
-GOLD_CLOSED = {date.fromisoformat(d) for d in ("2026-12-25", "2027-01-01", "2027-03-26", "2027-12-24")}
+# US market calendar (NYSE), computed for any year. Gold (CME) closes early on US holidays and is
+# closed on Christmas / New Year / Good Friday.
+def _nth(year, month, weekday, n):
+    """n-th weekday of a month (n = -1: last)"""
+    if n > 0:
+        d = date(year, month, 1)
+        return d + timedelta(days=(weekday - d.weekday()) % 7 + 7 * (n - 1))
+    d = date(year + month // 12, month % 12 + 1, 1) - timedelta(days=1)
+    return d - timedelta(days=(d.weekday() - weekday) % 7)
+
+
+def _observed(d, new_year=False):
+    if d.weekday() == 5:  # Saturday -> Friday (NYSE does not move New Year back into December)
+        return None if new_year else d - timedelta(days=1)
+    return d + timedelta(days=1) if d.weekday() == 6 else d
+
+
+def _good_friday(y):
+    a, b, c = y % 19, y // 100, y % 100
+    h = (19 * a + b - b // 4 - (b - (b + 8) // 25 + 1) // 3 + 15) % 30
+    k = (32 + 2 * (b % 4) + 2 * (c // 4) - h - c % 4) % 7
+    m = (a + 11 * h + 22 * k) // 451
+    n = h + k - 7 * m + 114
+    return date(y, n // 31, n % 31 + 1) - timedelta(days=2)
+
+
+@lru_cache(maxsize=None)
+def calendar(year):
+    """(US closed days, US early-close days, gold closed days) of a year"""
+    ny, xmas = _observed(date(year, 1, 1), True), _observed(date(year, 12, 25))
+    gf, thanks, july4 = _good_friday(year), _nth(year, 11, 3, 4), _observed(date(year, 7, 4))
+    closed = {ny, _nth(year, 1, 0, 3), _nth(year, 2, 0, 3), gf, _nth(year, 5, 0, -1),
+              _observed(date(year, 6, 19)), july4, _nth(year, 9, 0, 1), thanks, xmas} - {None}
+    early = {thanks + timedelta(days=1), date(year, 12, 24), date(year, 7, 3)}
+    early = {d for d in early if d.weekday() < 5 and d not in closed}
+    return closed, early, {ny, gf, xmas} - {None}
+
+
+def us_closed(day):
+    return day in calendar(day.year)[0]
+
+
+def us_early(day):
+    return day in calendar(day.year)[1]
+
+
+def gold_closed(day):
+    return day in calendar(day.year)[2]
 
 
 def gold_end(day):
-    return (13, 0) if day in US_CLOSED or day in US_EARLY else (14, 0)
+    return (13, 0) if us_closed(day) or us_early(day) else (14, 0)
 
 
 def nas_end(day):
-    return (12, 55) if day in US_EARLY else (15, 59)
+    return (12, 55) if us_early(day) else (15, 59)
 
 
 def minus10(t):
@@ -78,16 +121,24 @@ def minus10(t):
     return (m // 60, m % 60)
 
 
+def write_json(path, obj):
+    """atomic write: a killed run can never leave half a state file"""
+    path.parent.mkdir(exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(obj, indent=1))
+    tmp.replace(path)
+
+
 def usd(x):
-    return f"{'+' if x >= 0 else '−'}${abs(x):,.0f}".replace(",", "'")
+    return f"{'+' if x >= 0 else '−'}${abs(x):,.0f}"
 
 
 def money(x):
-    return f"${x:,.0f}".replace(",", "'")
+    return f"${x:,.0f}"
 
 
 def fmt(x, nd=1):
-    return f"{x:,.{nd}f}".replace(",", "'")
+    return f"{x:,.{nd}f}"
 
 
 def ny_time(day, hh, mm, ss=0):
@@ -170,7 +221,7 @@ class LiveData:
         return df[df.index.date < self.clock.now().date()]
 
     def qqq(self):
-        return self.done(self._cached("qqq", 20, lambda: _yf("QQQ", interval="1m", period="1d", prepost=True)))
+        return self.done(self._cached("qqq", 4, lambda: _yf("QQQ", interval="1m", period="1d", prepost=True)))
 
     def qqq_daily(self):
         return self.before_today(self._cached("qqqd", 3600, lambda: _yf("QQQ", interval="1d", period="3mo")))
@@ -182,13 +233,13 @@ class LiveData:
         return self.before_today(self._cached("ndxd", 3600, lambda: _yf("^NDX", interval="1d", period="3mo")))
 
     def nq(self):
-        return self._cached("nq", 240, lambda: _yf("NQ=F", interval="1m", period="1d", prepost=True))
+        return self._cached("nq", 240, lambda: _yf("NQ=F", interval="1m", period="5d", prepost=True))
 
     def mgc(self):
         return self._cached("mgc", 240, lambda: _yf("MGC=F", interval="1m", period="2d", prepost=True))
 
     def mgc_daily(self):
-        return self.before_today(self._cached("mgcd", 3600, lambda: _yf("MGC=F", interval="1d", period="3mo")))
+        return self.before_today(self._cached("mgcd", 3600, lambda: _yf("GC=F", interval="1d", period="3mo")))
 
     def paxg(self):
         def get():
@@ -213,7 +264,7 @@ class LiveData:
 class ReplayData(LiveData):
     """past day: same interface, data cut at the simulated clock (+10 min delay for futures)"""
 
-    def __init__(self, clock, day, local_gold=None):
+    def __init__(self, clock, day, local_gold=None, gold=True):
         super().__init__(clock)
         s, e = str(day - timedelta(days=1)), str(day + timedelta(days=1))
         d0 = str(day - timedelta(days=120))
@@ -223,18 +274,19 @@ class ReplayData(LiveData):
         self._mgc = _yf("MGC=F", interval="1m", start=s, end=e, prepost=True)
         self._qd = _yf("QQQ", interval="1d", start=d0, end=e)
         self._nd = _yf("^NDX", interval="1d", start=d0, end=e)
-        self._md = _yf("MGC=F", interval="1d", start=d0, end=e)
+        self._md = _yf("GC=F", interval="1d", start=d0, end=e)
         self._gold = None
         if local_gold is not None:  # exact spot data available on the PC (TradingLab)
             g = local_gold
             self._gold = g[(g.index >= ny_time(day - timedelta(days=1), 12, 0)) & (g.index < ny_time(day, 17, 0))]
         parts, t = [], ny_time(day, 16, 30)
-        while t > ny_time(day - timedelta(days=1), 17, 0):
+        while gold and t > ny_time(day - timedelta(days=1), 17, 0):
             st = t - timedelta(minutes=300)
             parts.append(_paxg_coinbase(st, t))
             t = st
             time.sleep(0.3)
-        self._p = pd.concat(parts).sort_index().loc[lambda d: ~d.index.duplicated()]
+        self._p = (pd.concat(parts).sort_index().loc[lambda d: ~d.index.duplicated()] if parts
+                   else pd.DataFrame(columns=["open", "high", "low", "close"]))
 
     def delayed(self, df):
         return df[df.index <= self.clock.now() - timedelta(minutes=11)]
@@ -277,8 +329,9 @@ def nas_ratio(data):
     return float((j["close"] / j["close_q"]).tail(30).median())
 
 
-def nas_bars(data):
-    r = nas_ratio(data)
+def nas_bars(data, ratio=None):
+    """ratio: value frozen at the signal, so a moving ratio cannot fake a TP or SL"""
+    r = ratio or nas_ratio(data)
     q = data.qqq()
     return None if r is None or q.empty else q * r
 
@@ -294,6 +347,8 @@ def gold_bars(data):
         return None, p
     if FTMO:
         b = data.spot_basis(p)
+        if b is None and type(data) is LiveData:  # never publish levels without the spot correction
+            return None, p
         est = p + (b or 0.0)
         return est, est
     m = data.mgc()
@@ -314,25 +369,104 @@ def gold_daily_atr(data):
 
 
 # ===================================================================================== strategies
-# Backtested Nov 2023 - Nov 2026 (TradingLab: run_all.py, portfolio.py, hw_final.py, ftmo_path.py).
 PROFILES = {
-    # classic: ~40 % winners, biggest profit per risk (FTMO 100K at 0.5 %: ~$16k/year in the simulation)
-    "classic": dict(name="Klassisch", gold="range", g_tp_r=4.0, g_entry_end=(14, 0),
+    # momentum: trade in the direction of a strong NASDAQ move, small stop and target (x daily ATR).
+    # 1712 backtest trades 2016-2026 after costs: 59 % winners, +0.036 R per trade. Gold is off: 190k
+    # tested gold variants had no small-target edge that survived in unseen years (research/README.md).
+    "momentum": dict(name="Momentum", gold="off", nas="momentum", n_tp=0.16, n_sl=0.20, g_entry_end=(14, 0)),
+    # classic: ~40 % winners, most of them time exits at the end of the day
+    "classic": dict(name="Classic", gold="range", g_tp_r=4.0, g_entry_end=(14, 0),
                     n_body=0.0, n_tp=0.75, n_sl=0.25),
     # balanced: ~60 % winners (user's Lucid choice 2026-11-19)
-    "balanced": dict(name="Ausgewogen", gold="atr", g_tp=0.25, g_sl=0.3, g_entry_end=(8, 0),
+    "balanced": dict(name="Balanced", gold="atr", g_tp=0.25, g_sl=0.3, g_entry_end=(8, 0),
                      n_body=0.08, n_tp=0.25, n_sl=0.3),
     # high win rate: ~70 % winners, small targets, small profit
-    "hw": dict(name="Hohe Trefferquote", gold="atr", g_tp=0.15, g_sl=0.3, g_entry_end=(8, 0),
+    "hw": dict(name="High win rate", gold="atr", g_tp=0.15, g_sl=0.3, g_entry_end=(8, 0),
                n_body=0.08, n_tp=0.15, n_sl=0.3),
 }
-P = PROFILES.get(env("STRATEGY", "classic" if FTMO else "balanced").lower(), PROFILES["classic"])
+STRATEGY = env("SIGNAL_STRATEGY", "momentum").lower()
+if STRATEGY not in PROFILES:
+    print(f"unknown SIGNAL_STRATEGY {STRATEGY!r} - using momentum")
+    STRATEGY = "momentum"
+P = PROFILES[STRATEGY]
+GOLD_ON, MOMENTUM = P["gold"] != "off", P.get("nas") == "momentum"
 
 
 def daily_atr(df, n=14):
     pc = df["close"].shift()
     tr = pd.concat([df["high"] - df["low"], (df["high"] - pc).abs(), (df["low"] - pc).abs()], axis=1).max(axis=1)
     return float(tr.rolling(n).mean().iloc[-1])
+
+
+# ------------------------------------------------------------------ NASDAQ momentum rules
+# minutes are counted from 18:00 New York of the evening before (the start of the futures day)
+def gm(hh, mm=0):
+    return (hh * 60 + mm + 360) % 1440
+
+
+DECISIONS = tuple(range(gm(9, 30), gm(15, 0), 15))  # 09:30, 09:45 ... 14:45
+MAX_ENTRY_DELAY = timedelta(minutes=2)  # later entries lose the edge in the backtest
+
+
+def rsi15(closes, dec, n=14):
+    """Wilder RSI of the 15-minute closes known at minute `dec`; the day starts at 18:00"""
+    x = np.nan_to_num(np.diff(closes[14:dec:15]))
+    up = dn = 0.0
+    for v in x:
+        up, dn = up + (max(v, 0.0) - up) / n, dn + (max(-v, 0.0) - dn) / n
+    return 100 * up / (up + dn) if up + dn > 1e-9 else 50.0
+
+
+def momentum_side(closes, open_0930, atr, trend, dec):
+    """first match wins: (side, reason) or (0, None). `closes`: 1-minute closes on the 18:00 grid,
+    forward-filled; only minutes before `dec` are read."""
+    r = rsi15(closes, dec)
+    if r > 80 or r < 20:
+        return (1 if r > 80 else -1), f"15-min RSI {r:.0f}"
+    if dec == gm(10):
+        mv = (closes[dec - 1] - closes[dec - 61]) / atr
+        if abs(mv) > 0.2:
+            return (1 if mv > 0 else -1), "strong last hour"
+    if dec == gm(11) and open_0930:
+        mv = (closes[dec - 1] - open_0930) / atr
+        if abs(mv) > 0.2 and np.sign(mv) == trend:
+            return int(trend), "strong move since the open, with the 20-day trend"
+    return 0, None
+
+
+def nas_grid(data, day):
+    """(1-minute closes on the 18:00 grid, 09:30 open, ratio) in index points. Night = NQ futures,
+    from 04:00 real-time QQQ x ratio."""
+    q = data.qqq()
+    q = q[q.index.date == day]
+    if q.empty:
+        return None, None, None
+    r = nas_ratio(data)
+    if not r:  # before the first index bar: ratio of the last daily closes
+        qd, nd = data.qqq_daily(), (data.ndx_daily() if FTMO else data.nq())
+        if qd.empty or nd.empty:
+            return None, None, None
+        r = float(nd["close"].iloc[-1]) / float(qd["close"].iloc[-1])
+    c = q["close"] * r
+    start = ny_time(day - timedelta(days=1), 18, 0)
+    nq = data.nq()
+    if not nq.empty:
+        j = nq[["close"]].join(q[["close"]], how="inner", rsuffix="_q")
+        if not j.empty:
+            night = nq["close"][(nq.index >= start) & (nq.index < c.index[0])]
+            c = pd.concat([night * float((j["close_q"] / j["close"]).median()) * r, c])
+    grid = np.full(1440, np.nan)
+    k = ((c.index - start).total_seconds() // 60).astype(int)
+    ok = (k >= 0) & (k < 1440)
+    grid[k[ok]] = c.values[ok]
+    first = q.between_time("09:30", "09:32")
+    return pd.Series(grid).ffill().values, (float(first["open"].iloc[0]) * r if len(first) else None), r
+
+
+def nas_trend(data):
+    """+1 / -1: last daily close above / below its 20-day average"""
+    d = (data.ndx_daily() if FTMO else data.qqq_daily())["close"]
+    return int(np.sign(d.iloc[-1] - d.tail(20).mean())) if len(d) >= 20 else 0
 
 
 # ===================================================================================== FTMO account tracker
@@ -355,21 +489,29 @@ class Account:
                       "traded_days": [], "day": str(day), "day_start_bal": ACCOUNT_SIZE, "status": "active",
                       "pending": None, "last_payout": None, "payouts": 0.0, "fees": FEE, "fee_refunded": False,
                       "all": {"trades": 0, "wins": 0, "pnl": 0.0, "days": 0, "accounts_lost": 0, "passed": 0}}
+        self.a.setdefault("booked", [])  # trades already booked: a restart can never book one twice
+        self.a.setdefault("strategies", {})
         if self.a["day"] != str(day):
             self.a["day"], self.a["day_start_bal"] = str(day), self.a["bal"]
         return self.a
 
     def save(self):
         self.path.parent.mkdir(exist_ok=True)
-        self.path.write_text(json.dumps(self.a, indent=1))
+        write_json(self.path, self.a)
 
     def target(self):
         return self.a["start"] * {"P1": 1.10, "P2": 1.05, "F": float("inf")}[self.a["phase"]]
 
-    def apply(self, day, pnl):
-        """book one closed trade; returns (old balance, new balance, event or None)"""
+    def apply(self, day, pnl, market="", strategy=None):
+        """book one closed trade once; returns (old balance, new balance, event or None)"""
         a = self.ensure(day)
         old = a["bal"]
+        key = f"{day}-{market}"
+        if key in a["booked"]:
+            return old, old, None
+        a["booked"] = (a["booked"] + [key])[-40:]
+        x = a["strategies"].setdefault(strategy or P["name"], {"since": str(day), "trades": 0, "wins": 0, "pnl": 0.0})
+        x["trades"], x["wins"], x["pnl"] = x["trades"] + 1, x["wins"] + int(pnl > 0), x["pnl"] + pnl
         if a["status"] != "active":  # account already lost/passed today: trade counted in statistics only
             a["all"]["trades"] += 1
             a["all"]["wins"] += pnl > 0
@@ -410,61 +552,67 @@ class Account:
     def block(self, day, old=None, event=None):
         a = self.ensure(day)
         lines = [f"🏦 FTMO #{a['num']} · {self.NAMES[a['phase']]}"]
-        lines.append(f"Konto: {money(old)} → <b>{money(a['bal'])}</b>" if old is not None else f"Konto: <b>{money(a['bal'])}</b>")
+        lines.append(f"Account: {money(old)} → <b>{money(a['bal'])}</b>" if old is not None else f"Account: <b>{money(a['bal'])}</b>")
         if event == "lost_total":
-            lines.append(f"❌ Verlustgrenze {money(a['start']*0.9)} erreicht – Konto #{a['num']} verloren")
+            lines.append(f"❌ Loss limit {money(a['start']*0.9)} reached – account #{a['num']} lost")
         elif event == "lost_daily":
-            lines.append(f"❌ Tagesverlust-Limit (−5 %) erreicht – Konto #{a['num']} verloren")
+            lines.append(f"❌ Daily loss limit (−5 %) reached – account #{a['num']} lost")
         elif event == "passed":
-            lines.append(f"🎉 Ziel erreicht – {self.NAMES[a['phase']].split(' (')[0]} BESTANDEN")
+            lines.append(f"🎉 Target reached – {self.NAMES[a['phase']].split(' (')[0]} PASSED")
         elif a["phase"] in ("P1", "P2") and a["status"] == "active":
             need, days = self.target() - a["bal"], len(a["traded_days"])
             if need > 0:
-                lines.append(f"Ziel {money(self.target())}: noch {money(need)} · Verlustgrenze {money(a['start']*0.9)}")
+                lines.append(f"Target {money(self.target())}: {money(need)} to go · Loss limit {money(a['start']*0.9)}")
             else:
-                lines.append(f"Ziel erreicht ✅ – noch {4 - days} Handelstag(e) bis bestanden (min. 4)")
+                lines.append(f"Target reached ✅ – {4 - days} more trading day(s) needed (min. 4)")
         elif a["phase"] == "F" and a["status"] == "active":
             days_left, profit, share = self.payout_info(day)
             if profit <= 0:
-                lines.append(f"💰 Auszahlung: noch nichts (Konto unter {money(a['start'])})")
+                lines.append(f"💰 Payout: nothing yet (account not above {money(a['start'])})")
             elif days_left > 0:
-                lines.append(f"💰 Auszahlung in {days_left} Tagen möglich (aktuell ca. {money(share)} für dich)")
+                lines.append(f"💰 Payout possible in {days_left} days (currently about {money(share)} for you)")
             else:
-                lines.append(f"💰 Auszahlung JETZT möglich: ca. {money(share)} für dich")
+                lines.append(f"💰 Payout possible NOW: about {money(share)} for you")
         return "\n".join(lines)
 
     def end_of_day(self, day):
         """daily summary: payouts, phase changes and new accounts take effect; returns extra lines"""
         a = self.ensure(day)
         notes = []
+        if a.get("last_eod") == str(day):
+            return notes
+        a["last_eod"] = str(day)
         if a["status"] == "active" and a["phase"] == "F":
             days_left, profit, share = self.payout_info(day)
             if days_left == 0 and profit > 0:
-                notes.append(f"💰 Auszahlung jetzt beantragen: ca. <b>{money(share)}</b> für dich "
-                             f"(80 % von {money(profit)}{'' if a['fee_refunded'] else ' + Gebühr zurück'}).\n"
-                             f"Der Bot rechnet ab morgen so, als hättest du sie genommen (Konto wieder {money(a['start'])}).")
+                notes.append(f"💰 Request your payout now: about <b>{money(share)}</b> for you "
+                             f"(80 % of {money(profit)}{'' if a['fee_refunded'] else ' + fee refund'}).\n"
+                             f"From tomorrow the bot assumes you took it (account back to {money(a['start'])}).")
                 a["payouts"] += share
                 a["fee_refunded"] = True
                 a["bal"], a["last_payout"] = a["start"], str(day)
         if a["pending"] == "new":
             a.update(num=a["num"] + 1, phase="P1", bal=a["start"], since=str(day + timedelta(days=1)), traded_days=[],
                      status="active", pending=None, last_payout=None, fee_refunded=False, fees=a["fees"] + FEE)
-            notes.append(f"🔁 Ab morgen: neues Konto FTMO #{a['num']} · Challenge Phase 1 ({money(a['start'])}, Gebühr ca. {money(FEE)})")
+            notes.append(f"🔁 From tomorrow: new account FTMO #{a['num']} · Challenge Phase 1 ({money(a['start'])}, fee about {money(FEE)})")
         elif a["pending"] in ("P2", "F"):
             a.update(phase=a["pending"], bal=a["start"], since=str(day + timedelta(days=1)), traded_days=[],
                      status="active", pending=None, last_payout=None)
-            notes.append(f"➡️ Ab morgen: FTMO #{a['num']} · {self.NAMES[a['phase']]} ({money(a['start'])})")
-        if a["day_start_bal"] != a["bal"] or notes:
-            pass
+            notes.append(f"➡️ From tomorrow: FTMO #{a['num']} · {self.NAMES[a['phase']]} ({money(a['start'])})")
         a["all"]["days"] += 1
         self.save()
         return notes
 
     def alltime(self):
-        x = self.a["all"]
-        rate = 100 * x["wins"] / max(1, x["trades"])
-        return (f"Seit Start: {x['trades']} Trades · {x['wins']} Treffer ({rate:.0f} %) · {usd(x['pnl'])}\n"
-                f"Konten: {self.a['num']} (verloren {x['accounts_lost']}) · Auszahlungen {money(self.a['payouts'])} · Gebühren {money(self.a['fees'])}")
+        def line(label, x):
+            return (f"{label}: {x['trades']} trades · {x['wins']} wins "
+                    f"({100 * x['wins'] / max(1, x['trades']):.0f} %) · {usd(x['pnl'])}")
+        out = [line(f"{name} since {date.fromisoformat(x['since']):%d.%m.%y}", x)
+               for name, x in self.a["strategies"].items() if name == P["name"]]
+        out.append(line("All strategies", self.a["all"]))
+        out.append(f"Accounts: {self.a['num']} (lost {self.a['all']['accounts_lost']}) · "
+                   f"Payouts {money(self.a['payouts'])} · Fees {money(self.a['fees'])}")
+        return "\n".join(out)
 
 
 # ===================================================================================== bot (signals)
@@ -479,18 +627,36 @@ class Bot:
 
     def save(self):
         self.path.parent.mkdir(exist_ok=True)
-        self.path.write_text(json.dumps(self.s, indent=1))
+        write_json(self.path, self.s)
 
-    def once(self, key, text):
+    def once(self, key, text, entry=False):
         if key in self.s["sent"]:
             return False
-        self.send_fn(text)
+        # record first, deliver second: a message is either delivered or stays in the outbox, never lost
         self.s["sent"].append(key)
+        self.s.setdefault("outbox", []).append({"text": text, "at": self.clock.now().isoformat(), "entry": entry})
         self.save()
+        self.flush()
+        return True
+
+    def flush(self):
+        """deliver waiting messages in order; what Telegram does not accept is retried on the next tick"""
+        box = self.s.setdefault("outbox", [])
+        while box:
+            m = box[0]
+            at = datetime.fromisoformat(m["at"])
+            text = m["text"]
+            if self.clock.now() - at > MAX_ENTRY_DELAY:
+                text = (f"🕒 Delayed message from {self.at(at)} CH"
+                        + (" – too late, DO NOT ENTER" if m.get("entry") else "") + f"\n{text}")
+            if self.send_fn(text) is False:
+                return False
+            box.pop(0)
+            self.save()
         return True
 
     def late(self, t):
-        return " – verspätete Meldung" if self.clock.now() - t > timedelta(minutes=4) else ""
+        return " – late message" if self.clock.now() - t > timedelta(minutes=4) else ""
 
     def after(self, hh, mm, ss=0):
         return self.clock.now() >= ny_time(self.day, hh, mm, ss)
@@ -498,21 +664,24 @@ class Bot:
     def at(self, t):
         return t.astimezone(CH).strftime("%H:%M")
 
-    def result(self, pnl):
+    def result(self, pnl, market):
         """result line + (FTMO) account block, only used when a trade closes"""
         if not FTMO:
-            return f"Ergebnis Lucid 50K: <b>{usd(pnl)}</b>{' 🎉' if pnl > 0 else ''}"
-        old, new, event = self.acct.apply(self.day, pnl)
-        return f"Ergebnis: <b>{usd(pnl)}</b>{' 🎉' if pnl > 0 else ''}\n{LINE}\n{self.acct.block(self.day, old, event)}"
+            return f"Result Lucid 50K: <b>{usd(pnl)}</b>{' 🎉' if pnl > 0 else ''}"
+        old, new, event = self.acct.apply(self.day, pnl, market, self.s[market].get("strategy", "Classic"))  # no name: opened before the change
+        return f"Result: <b>{usd(pnl)}</b>{' 🎉' if pnl > 0 else ''}\n{LINE}\n{self.acct.block(self.day, old, event)}"
 
     # ------------------------------------------------------------------ gold (XAUUSD)
     def gold_setup(self):
         g = self.s["gold"]
-        if g or not self.after(1, 0, 30):
+        if g or not GOLD_ON:
+            return
+        if not self.after(1, 0, 30):
+            gold_bars(self.data)  # collect spot samples for the basis (median) before the levels are set
             return
         if self.after(1, 30):  # segment started too late: a stale order would be wrong
             self.s["gold"] = {"status": "off"}
-            self.once("gold_late", "⚠️ XAUUSD: Bot heute zu spät gestartet (GitHub) – kein Gold-Trade heute")
+            self.once("gold_late", "⚠️ XAUUSD: bot started too late today – no gold trade")
             return
         est, ref = gold_bars(self.data)
         d0 = ny_time(self.day, 0, 0)
@@ -526,14 +695,14 @@ class Bot:
         atr = gold_daily_atr(self.data)
         if len(bars) < 120 or not math.isfinite(atr):
             self.s["gold"] = {"status": "off"}
-            self.once("gold_nodata", f"⚪ XAUUSD {self.day:%d.%m.}: zu wenig Kursdaten – heute kein Trade")
+            self.once("gold_nodata", f"⚪ XAUUSD {self.day:%d.%m.}: not enough price data – no trade today")
             return
         hi, lo = float(bars["high"].max()), float(bars["low"].min())
         if P["gold"] == "range":
             width = (hi - lo) / ((hi + lo) / 2)
             if not 0.003 <= width <= 0.016:
                 self.s["gold"] = {"status": "off"}
-                self.once("gold_none", f"⚪ XAUUSD {self.day:%d.%m.}: heute kein Trade (Nacht-Range passt nicht)")
+                self.once("gold_none", f"⚪ XAUUSD {self.day:%d.%m.}: no trade today (night range out of bounds)")
                 return
             rb, rs = min(hi - lo, 0.006 * hi), min(hi - lo, 0.006 * lo)
             tb, ts = P["g_tp_r"] * rb, P["g_tp_r"] * rs
@@ -544,26 +713,26 @@ class Bot:
         legs = {"long": {"entry": hi, "sl": hi - rb, "tp": hi + tb, "n": nb, "upp": ub, "r": rb, "t": tb},
                 "short": {"entry": lo, "sl": lo + rs, "tp": lo - ts, "n": ns, "upp": us, "r": rs, "t": ts}}
         eh, em = min(P["g_entry_end"], self.ge)
-        self.s["gold"] = {"status": "pending", "legs": legs, "checked": hi_t.isoformat(), "alerted": [], "atr": atr}
+        self.s["gold"] = {"status": "pending", "legs": legs, "checked": hi_t.isoformat(), "alerted": [], "atr": atr, "strategy": P["name"]}
         if not nb and not ns:
             self.s["gold"]["status"] = "off"
-            self.once("gold_none", f"⚪ XAUUSD {self.day:%d.%m.}: heute kein Trade (Stop zu weit für dein Risiko {money(RISK)})")
+            self.once("gold_none", f"⚪ XAUUSD {self.day:%d.%m.}: no trade today (stop too wide for your risk {money(RISK)})")
             return
 
         def leg(side, L):
             word = "🟢 XAUUSD BUY STOP" if side == "long" else "🔴 XAUUSD SELL STOP"
             if not L["n"]:
-                return f"{word}: heute auslassen (Risiko zu gross)"
+                return f"{word}: skip today (risk too high)"
             return f"{word} {fmt(L['entry'])}\nTP {fmt(L['tp'])}  ·  SL {fmt(L['sl'])}  ·  {QTY_WORD} {qty_txt(L['n'])}"
         L = legs["long"] if nb else legs["short"]
-        msg = (f"🟡 XAUUSD {self.day:%d.%m.}\n<b>OCO-ORDER: BEIDE ORDERS SETZEN</b>\n(wird eine ausgelöst, wird die andere gelöscht)\n"
+        msg = (f"🟡 XAUUSD {self.day:%d.%m.}\n<b>OCO ORDER: PLACE BOTH ORDERS</b>\n(when one fills, the other is cancelled)\n"
                f"{LINE}\n{leg('long', legs['long'])}\n{LINE}\n{leg('short', legs['short'])}\n{LINE}\n"
-               f"Gewinn bei TP ca. {usd(L['t']*L['upp'])}  ·  Verlust bei SL ca. {usd(-L['r']*L['upp'])}\n"
-               + (f"Bis {ch(self.day, *self.ge)} Uhr: nicht ausgelöste Order löschen bzw. offene Position schliessen"
-                  + (" (US-Feiertag: früher Schluss)" if self.ge != (14, 0) else "")
+               f"Profit at TP about {usd(L['t']*L['upp'])}  ·  Loss at SL about {usd(-L['r']*L['upp'])}\n"
+               + (f"At {ch(self.day, *self.ge)} CH: cancel unfilled orders and close any open position"
+                  + (" (US holiday: early close)" if self.ge != (14, 0) else "")
                   if (eh, em) == self.ge else
-                  f"Nicht ausgelöst bis {ch(self.day, eh, em)} Uhr → beide löschen\n"
-                  f"Offene Position spätestens {ch(self.day, *self.ge)} Uhr schliessen"))
+                  f"Not filled by {ch(self.day, eh, em)} CH → cancel both\n"
+                  f"Close any open position by {ch(self.day, *self.ge)} CH"))
         self.once("gold_setup", msg)
 
     def gold_watch(self):
@@ -588,20 +757,20 @@ class Bot:
                     side = "long" if up else "short"
                     g["status"] = side
                     leg = g["legs"][side]
-                    self.once("gold_fill", f"{'🟢 XAUUSD BUY' if up else '🔴 XAUUSD SELL'} ausgelöst {fmt(leg['entry'])} ({self.at(t)} Uhr){self.late(t)}\n"
+                    self.once("gold_fill", f"{'🟢 XAUUSD BUY' if up else '🔴 XAUUSD SELL'} filled {fmt(leg['entry'])} ({self.at(t)} CH){self.late(t)}\n"
                                            f"TP {fmt(leg['tp'])}  ·  SL {fmt(leg['sl'])}  ·  {QTY_WORD} {qty_txt(leg['n'])}\n"
-                                           f"(ohne OCO: die andere Order jetzt löschen)")
+                                           f"(no OCO? cancel the other order now)")
             if g["status"] in ("long", "short"):
                 leg, sg = g["legs"][g["status"]], 1 if g["status"] == "long" else -1
                 hit_sl = b["low"] <= leg["sl"] if sg > 0 else b["high"] >= leg["sl"]
                 hit_tp = b["high"] >= leg["tp"] if sg > 0 else b["low"] <= leg["tp"]
                 if hit_sl or hit_tp:
                     px = leg["sl"] if hit_sl else leg["tp"]
-                    pnl = (px - leg["entry"]) * sg * leg["upp"]
+                    pnl = ((px - leg["entry"]) * sg - COST["gold"]) * leg["upp"]
                     g |= {"status": "closed", "pnl": pnl}
                     self.save()
                     if "gold_exit" not in self.s["sent"]:
-                        self.once("gold_exit", f"{'❌ XAUUSD SL' if hit_sl else '✅ XAUUSD TP'} {fmt(px)} ({self.at(t)} Uhr){self.late(t)}\n{self.result(pnl)}")
+                        self.once("gold_exit", f"{'❌ XAUUSD SL' if hit_sl else '✅ XAUUSD TP'} {fmt(px)} ({self.at(t)} CH){self.late(t)}\n{self.result(pnl, 'gold')}")
                     break
             g["checked"] = (t + timedelta(minutes=1)).isoformat()
         if g["status"] == "pending" and not self.after(eh, em):  # pre-alert near a level
@@ -610,21 +779,21 @@ class Bot:
                 dist = (Lx["entry"] - price) if side == "long" else (price - Lx["entry"])
                 if Lx["n"] and 0 < dist <= 0.035 * g["atr"] and side not in g["alerted"]:
                     g["alerted"].append(side)
-                    self.once(f"gold_pre_{side}", f"⚠️ GLEICH: XAUUSD {'BUY' if side == 'long' else 'SELL'} {fmt(Lx['entry'])}\n"
-                                                  f"TP {fmt(Lx['tp'])}  ·  SL {fmt(Lx['sl'])}  ·  {QTY_WORD} {qty_txt(Lx['n'])}\n(noch ca. ${dist:.1f})")
+                    self.once(f"gold_pre_{side}", f"⚠️ SOON: XAUUSD {'BUY' if side == 'long' else 'SELL'} {fmt(Lx['entry'])}\n"
+                                                  f"TP {fmt(Lx['tp'])}  ·  SL {fmt(Lx['sl'])}  ·  {QTY_WORD} {qty_txt(Lx['n'])}\n(about ${dist:.1f} away)")
         if g["status"] == "pending" and self.after(eh, em):
             g["status"] = "expired"
-            self.once("gold_exit", "⏹ XAUUSD: heute nicht ausgelöst – beide Orders JETZT löschen")
+            self.once("gold_exit", "⏹ XAUUSD: not filled today – cancel both orders NOW")
         if g["status"] in ("long", "short"):
             leg, sg = g["legs"][g["status"]], 1 if g["status"] == "long" else -1
-            now_pnl = (price - leg["entry"]) * sg * leg["upp"]
+            now_pnl = ((price - leg["entry"]) * sg - COST["gold"]) * leg["upp"]
             if self.after(*minus10(self.ge)):
-                self.once("gold_rem", f"⏰ XAUUSD in 10 Min schliessen ({ch(self.day, *self.ge)} Uhr)\naktuell ca. {usd(now_pnl)}")
+                self.once("gold_rem", f"⏰ Close XAUUSD in 10 min ({ch(self.day, *self.ge)} CH)\ncurrently about {usd(now_pnl)}")
             if self.after(*self.ge):
                 g |= {"status": "closed", "pnl": now_pnl}
                 self.save()
                 if "gold_exit" not in self.s["sent"]:
-                    self.once("gold_exit", f"⏹ XAUUSD JETZT SCHLIESSEN ca. {fmt(price)}\n{self.result(now_pnl)}")
+                    self.once("gold_exit", f"⏹ CLOSE XAUUSD NOW at about {fmt(price)}\n{self.result(now_pnl, 'gold')}")
         self.save()
 
     # ------------------------------------------------------------------ nasdaq
@@ -641,11 +810,12 @@ class Bot:
 
     def nas_text(self, L):
         w = "BUY" if L["side"] > 0 else "SELL"
-        return (f"NASDAQ {w} ca. {fmt(L['entry'], 0)}\nTP {fmt(L['tp'], 0)}  ·  SL {fmt(L['sl'], 0)}  ·  {QTY_WORD} {qty_txt(L['n'])}\n"
-                f"(TP {'+' if L['side'] > 0 else '−'}{L['t']:.0f} / SL {'−' if L['side'] > 0 else '+'}{L['r']:.0f} Punkte ab deinem Einstieg)\n"
-                f"Gewinn bei TP ca. {usd(L['t']*L['upp'])}  ·  Verlust bei SL ca. {usd(-L['r']*L['upp'])}")
+        return (f"NASDAQ {w} at about {fmt(L['entry'], 0)}\nTP {fmt(L['tp'], 0)}  ·  SL {fmt(L['sl'], 0)}  ·  {QTY_WORD} {qty_txt(L['n'])}\n"
+                f"(TP {'+' if L['side'] > 0 else '−'}{L['t']:.0f} / SL {'−' if L['side'] > 0 else '+'}{L['r']:.0f} points from your entry)\n"
+                f"Profit at TP about {usd(L['t']*L['upp'])}  ·  Loss at SL about {usd(-L['r']*L['upp'])}")
 
-    def nas(self):
+    def nas_first_candle(self):
+        """classic / balanced / hw entry: direction of the first 5-minute candle"""
         n = self.s["nas"]
         q = self.data.qqq()
         today = q[q.index.date == self.day]
@@ -660,18 +830,18 @@ class Bot:
                 L = self.nas_plan(o, c, r) if abs(c / o - 1) > 0.0005 and agree else None
                 if L and L["n"]:
                     self.s["nas_pred"] = L["side"]
-                    self.once("nas_pre", f"🔮 GLEICH (wahrscheinlich): {'🟢' if L['side'] > 0 else '🔴'} {self.nas_text(L)}\n"
-                                         f"Bestätigung kommt um {ch(self.day, 9, 35)} Uhr")
+                    self.once("nas_pre", f"🔮 SOON (likely): {'🟢' if L['side'] > 0 else '🔴'} {self.nas_text(L)}\n"
+                                         f"Confirmation at {ch(self.day, 9, 35)} CH")
         if self.after(9, 35, 5) and not n.get("status"):
             if self.after(9, 45):
                 self.s["nas"] = {"status": "off"}
-                self.once("nas_late", "⚠️ NASDAQ: Bot heute zu spät gestartet (GitHub) – kein NASDAQ-Trade heute")
+                self.once("nas_late", "⚠️ NASDAQ: bot started too late today – no NASDAQ trade")
                 return
             first, r = today.between_time("09:30", "09:34"), nas_ratio(self.data)
             if len(first) < 4 or not r:
                 if self.after(9, 40):
                     self.s["nas"] = {"status": "off"}
-                    self.once("nas_none", f"⚪ NASDAQ {self.day:%d.%m.}: keine Kursdaten (Börse zu?) – kein Trade")
+                    self.once("nas_none", f"⚪ NASDAQ {self.day:%d.%m.}: no price data (market closed?) – no trade")
                 return
             o, c = float(first["open"].iloc[0]), float(first["close"].iloc[-1])
             fx = idx_today.between_time("09:30", "09:34")
@@ -681,41 +851,111 @@ class Bot:
             L = self.nas_plan(o, c, r) if o != c and agree else None
             if not L or not L["n"]:
                 self.s["nas"] = {"status": "off"}
-                why = ("Startkerze unklar" if not agree or o == c else "Startkerze zu schwach") if not L else f"Stop zu weit für dein Risiko {money(RISK)}"
-                self.once("nas_none", f"⚪ NASDAQ {self.day:%d.%m.}: heute kein Trade ({why})")
+                why = ("first candle unclear" if not agree or o == c else "first candle too weak") if not L else f"stop too wide for your risk {money(RISK)}"
+                self.once("nas_none", f"⚪ NASDAQ {self.day:%d.%m.}: no trade today ({why})")
                 return
-            self.s["nas"] = L | {"status": "open", "checked": ny_time(self.day, 9, 35).isoformat()}
-            flip = "\n⚠️ Achtung: andere Richtung als vorhergesagt!" if self.s.get("nas_pred") not in (None, L["side"]) else ""
-            self.once("nas_signal", f"{'🟢' if L['side'] > 0 else '🔴'} <b>JETZT:</b> {self.nas_text(L)}{flip}\n"
-                                    f"Spätestens {ch(self.day, *self.ne)} Uhr schliessen"
-                                    + (" (US-Börse schliesst heute früher!)" if self.ne != (15, 59) else ""))
+            self.s["nas"] = L | {"status": "open", "checked": ny_time(self.day, 9, 35).isoformat(), "strategy": P["name"]}
+            flip = "\n⚠️ Attention: opposite direction to the forecast!" if self.s.get("nas_pred") not in (None, L["side"]) else ""
+            self.once("nas_signal", f"{'🟢' if L['side'] > 0 else '🔴'} <b>NOW:</b> {self.nas_text(L)}{flip}\n"
+                                    f"Close by {ch(self.day, *self.ne)} CH at the latest"
+                                    + (" (US market closes early today!)" if self.ne != (15, 59) else ""))
+
+    def nas_momentum(self):
+        """entry check every 15 minutes, at most one trade per day (rules: momentum_side)"""
+        done = self.s.setdefault("checks", [])
+        now = self.clock.now()
+        last = gm(*self.ne) - 60  # no new trade in the last hour (only matters on early-close days)
+        d0 = ny_time(self.day - timedelta(days=1), 18, 0)
+        for dec in (d for d in DECISIONS if d <= last and d not in done):
+            t = ny_time(self.day, (dec // 60 - 6) % 24, dec % 60)
+            if now < t - timedelta(minutes=2):
+                return
+            if now > t + MAX_ENTRY_DELAY:  # bot or data was down at that moment
+                done.append(dec)
+                self.s["missed"] = self.s.get("missed", 0) + 1
+                self.save()
+                continue
+            grid, op, ratio = nas_grid(self.data, self.day)
+            confirmed = now >= t + timedelta(seconds=3)
+            if grid is None:
+                if confirmed:
+                    raise RuntimeError("no QQQ prices")
+                return
+            newest = self.data.qqq().index[-1]
+            if confirmed and newest < t - timedelta(minutes=1 if now < t + timedelta(seconds=60) else 3):
+                return  # the last minute is not published yet: look again in a few seconds
+            atr, trend = nas_daily_atr(self.data, ratio), nas_trend(self.data)
+            if not math.isfinite(atr) or atr <= 0:
+                raise RuntimeError("no NASDAQ daily data")
+            grid = grid.copy()
+            grid[dec:] = np.nan
+            side, why = momentum_side(grid, op, atr, trend, dec)
+            word = "🟢 NASDAQ BUY" if side > 0 else "🔴 NASDAQ SELL"
+            if not confirmed:
+                if side:
+                    self.once(f"nas_ready_{dec}", f"🔮 GET READY: possible {word} at {self.at(t)} CH ({why})\nWait for the confirmation.")
+                return
+            done.append(dec)
+            self.save()
+            if not side:
+                if f"nas_ready_{dec}" in self.s["sent"]:
+                    self.once(f"nas_cancel_{dec}", f"⚪ NASDAQ {self.at(t)} CH: not confirmed – no entry")
+                continue
+            entry, r, tp = float(grid[dec - 1]), P["n_sl"] * atr, P["n_tp"] * atr
+            n, upp = size(r, "nas")
+            if not n:
+                self.s["nas"] = {"status": "off"}
+                self.once("nas_none", f"⚪ NASDAQ {self.day:%d.%m.}: no trade today (stop too wide for your risk {money(RISK)})")
+                return
+            # the tracked entry is the open of the next full minute, like in the backtest
+            L = {"side": side, "entry": entry, "sl": entry - side * r, "tp": entry + side * tp, "r": r, "t": tp, "n": n, "upp": upp}
+            self.s["nas"] = L | {"status": "open", "checked": (max(t, now.replace(second=0, microsecond=0)) + timedelta(minutes=1)).isoformat(),
+                                 "ratio": ratio, "fixed": False, "why": why, "strategy": P["name"]}
+            self.once("nas_signal", f"{'🟢' if side > 0 else '🔴'} <b>NOW:</b> {self.nas_text(L)}\n"
+                                    f"Reason: {why}\n"
+                                    f"Enter by {self.at(t + MAX_ENTRY_DELAY)} CH, otherwise skip this trade.\n"
+                                    f"Close by {ch(self.day, *self.ne)} CH at the latest", entry=True)
+            return
+        if now > d0 + timedelta(minutes=last + 3) and not self.s["nas"]:
+            self.s["nas"] = {"status": "off"}
+            k = self.s.get("missed", 0)
+            self.once("nas_none", f"⚪ NASDAQ {self.day:%d.%m.}: no trade today (no strong move)"
+                                  + (f"\n⚠️ {k} of {len(done)} checks missed (bot or data was down)" if k else ""))
+
+    def nas(self):
+        if not self.s["nas"].get("status"):
+            self.nas_momentum() if MOMENTUM else self.nas_first_candle()
+        n = self.s["nas"]
         if n.get("status") == "open":
-            bars = nas_bars(self.data)
+            bars = nas_bars(self.data, n.get("ratio"))
             if bars is None or bars.empty:
                 return
             price = float(bars["close"].iloc[-1])
             for t, b in bars[(bars.index >= datetime.fromisoformat(n["checked"])) & (bars.index < ny_time(self.day, *self.ne))].iterrows():
                 s = n["side"]
+                if n.get("fixed") is False:  # first full minute after the signal: your realistic fill
+                    move = float(b["open"]) - n["entry"]
+                    n |= {"entry": n["entry"] + move, "sl": n["sl"] + move, "tp": n["tp"] + move, "fixed": True}
                 hit_sl = b["low"] <= n["sl"] if s > 0 else b["high"] >= n["sl"]
                 hit_tp = b["high"] >= n["tp"] if s > 0 else b["low"] <= n["tp"]
                 if hit_sl or hit_tp:
                     px = n["sl"] if hit_sl else n["tp"]
-                    pnl = (px - n["entry"]) * s * n["upp"]
+                    pnl = ((px - n["entry"]) * s - COST["nas"]) * n["upp"]
                     n |= {"status": "closed", "pnl": pnl}
                     self.save()
                     if "nas_exit" not in self.s["sent"]:
-                        self.once("nas_exit", f"{'❌ NASDAQ SL' if hit_sl else '✅ NASDAQ TP'} ca. {fmt(px, 0)} ({self.at(t)} Uhr){self.late(t)}\n{self.result(pnl)}")
+                        self.once("nas_exit", f"{'❌ NASDAQ SL' if hit_sl else '✅ NASDAQ TP'} at about {fmt(px, 0)} ({self.at(t)} CH){self.late(t)}\n{self.result(pnl, 'nas')}")
                     break
                 n["checked"] = (t + timedelta(minutes=1)).isoformat()
             if n["status"] == "open":
-                now_pnl = (price - n["entry"]) * n["side"] * n["upp"]
+                now_pnl = ((price - n["entry"]) * n["side"] - COST["nas"]) * n["upp"]
                 if self.after(*minus10(self.ne)):
-                    self.once("nas_rem", f"⏰ NASDAQ in 10 Min schliessen ({ch(self.day, *self.ne)} Uhr) – Markt schliesst\naktuell ca. {usd(now_pnl)}")
+                    self.once("nas_rem", f"⏰ Close NASDAQ in 10 min ({ch(self.day, *self.ne)} CH) – market closes\ncurrently about {usd(now_pnl)}")
                 if self.after(*self.ne):
                     n |= {"status": "closed", "pnl": now_pnl}
                     self.save()
                     if "nas_exit" not in self.s["sent"]:
-                        self.once("nas_exit", f"⏹ NASDAQ JETZT SCHLIESSEN ca. {fmt(price, 0)}\n{self.result(now_pnl)}")
+                        self.once("nas_exit", f"⏹ CLOSE NASDAQ NOW at about {fmt(price, 0)}\n{self.result(now_pnl, 'nas')}")
         self.save()
 
     # ------------------------------------------------------------------ summary
@@ -724,12 +964,15 @@ class Bot:
             return
         g, n = self.s["gold"].get("pnl"), self.s["nas"].get("pnl")
         res = [x for x in (g, n) if x is not None]
-        lines = [f"📊 TAGESBILANZ {self.day:%d.%m.}"]
+        lines = [f"📊 DAILY SUMMARY {self.day:%d.%m.}"]
+        for m, label in (("gold", "XAUUSD"), ("nas", "NASDAQ")):
+            if self.s[m].get("status") == "unknown":
+                lines.append(f"{label}: result unknown (no price data) – check your platform")
         if g is not None:
             lines.append(f"XAUUSD: {usd(g)}")
         if n is not None:
             lines.append(f"NASDAQ: {usd(n)}")
-        lines.append(f"Heute: <b>{usd(sum(res))}</b>" if res else "Heute keine Trades")
+        lines.append(f"Today: <b>{usd(sum(res))}</b>" if res else "No trades today")
         if FTMO:
             lines += [LINE, self.acct.block(self.day)]
             lines += self.acct.end_of_day(self.day)
@@ -740,24 +983,53 @@ class Bot:
             tot = {"pnl": tot["pnl"] + sum(res), "wins": tot.get("wins", 0) + sum(1 for x in res if x > 0),
                    "trades": tot.get("trades", 0) + len(res)}
             tot_path.write_text(json.dumps(tot))
-            lines += [LINE, f"Seit Start: {usd(tot['pnl'])} · Treffer {tot['wins']}/{tot['trades']}"]
+            lines += [LINE, f"Since start: {usd(tot['pnl'])} · Wins {tot['wins']}/{tot['trades']}"]
         self.once("summary", "\n".join(lines))
 
     def tick(self):
         if self.day.weekday() >= 5:
             return
-        if self.day in GOLD_CLOSED:
-            self.once("closed", f"🎄 {self.day:%d.%m.}: Märkte geschlossen (Feiertag) – heute keine Signale")
+        self.flush()
+        if gold_closed(self.day):
+            self.once("closed", f"🎄 {self.day:%d.%m.}: markets closed (holiday) – no signals today")
             return
         self.gold_setup()
         self.gold_watch()
-        if self.day in US_CLOSED:
+        if us_closed(self.day):
             if self.after(9, 30):
                 self.s["nas"] = self.s["nas"] or {"status": "off"}
-                self.once("nas_none", f"⚪ NASDAQ {self.day:%d.%m.}: US-Börse geschlossen (Feiertag) – kein Trade")
+                self.once("nas_none", f"⚪ NASDAQ {self.day:%d.%m.}: US market closed (holiday) – no trade")
         else:
             self.nas()
         self.summary()
+
+
+def catch_up(today, send, state_dir=None, make_data=None):
+    """finish earlier days that ended without a daily summary (bot was down at the close): results,
+    payouts, phase changes and new accounts are booked before the new day starts"""
+    folder = state_dir or STATE_DIR
+    for f in sorted(folder.glob("20*.json")):
+        day = date.fromisoformat(f.stem)
+        s = json.loads(f.read_text())
+        if not today - timedelta(days=6) <= day < today or gold_closed(day) or day.weekday() >= 5:
+            continue
+        if "summary" in s["sent"] and not s.get("outbox"):
+            continue
+        clock = Clock(ny_time(day, 16, 1))
+        bot = Bot(None, clock, send, day, folder)
+        try:
+            if "summary" not in s["sent"]:
+                gold = s["gold"].get("status") in ("pending", "long", "short")
+                bot.data = make_data(clock, day) if make_data else ReplayData(clock, day, gold=gold)
+                bot.tick()
+        except Exception:
+            traceback.print_exc()
+        for m in ("gold", "nas"):
+            if bot.s[m].get("status") in ("pending", "long", "short", "open"):
+                bot.s[m]["status"] = "unknown"
+        bot.summary()
+        bot.flush()
+        bot.save()
 
 
 # ===================================================================================== runtime
@@ -770,51 +1042,25 @@ class Clock:
 
 
 def telegram(text):
+    """True = delivered (or no Telegram configured), False = try again later"""
     tok, chat = os.getenv("TELEGRAM_BOT_TOKEN"), os.getenv("TELEGRAM_CHAT_ID")
     print(f"[{datetime.now(tz=NY):%H:%M:%S} NY] {text}\n")
     if not tok or not chat:
-        return
-    for _ in range(3):
+        return True
+    data = {"chat_id": chat, "text": text, "parse_mode": "HTML"}
+    for attempt in range(3):
         try:
-            if requests.post(f"https://api.telegram.org/bot{tok}/sendMessage",
-                             data={"chat_id": chat, "text": text, "parse_mode": "HTML"}, timeout=20).ok:
-                return
+            r = requests.post(f"https://api.telegram.org/bot{tok}/sendMessage", data=data, timeout=20)
+            if r.ok:
+                return True
+            print("telegram HTTP", r.status_code)
+            if r.status_code == 400:  # formatting refused: send it as plain text
+                data.pop("parse_mode", None)
         except Exception as exc:
-            print("telegram error", exc)
-        time.sleep(3)
-
-
-def git_pull():
-    subprocess.run(["git", "pull", "--rebase", "--quiet"], cwd=Path(__file__).parent, check=False)
-
-
-def run_live(segment, slot):
-    now = datetime.now(tz=NY)
-    if slot and (slot == "edt") != bool(now.dst()):
-        print(f"slot {slot} not active - exit")
-        return
-    day = now.date()
-    if day.weekday() >= 5:
-        return
-    (sh, sm), (eh, em) = SEGMENTS[segment]
-    start, end = ny_time(day, sh, sm), ny_time(day, eh, em)
-    while datetime.now(tz=NY) < start:  # started early: wait, previous segment finishes first
-        time.sleep(15)
-    git_pull()  # get the state the previous segment committed
-    clock = Clock()
-    bot = Bot(LiveData(clock), clock, telegram, day)
-    errors = 0
-    while datetime.now(tz=NY) < end:
-        try:
-            bot.tick()
-            errors = 0
-        except Exception:
-            errors += 1
-            traceback.print_exc()
-            if errors == 10:
-                telegram("⚠️ Bot: Datenquelle antwortet nicht – Meldungen können fehlen. Bitte Positionen selbst prüfen.")
-        time.sleep(30)
-    bot.save()
+            print("telegram error", type(exc).__name__)  # the exception text would contain the token
+        if attempt < 2:
+            time.sleep(2)
+    return False
 
 
 def load_local_gold():
@@ -840,7 +1086,7 @@ def run_replay(first, last):
     while day <= last:
         if day.weekday() < 5:
             clock = Clock(ny_time(day, 0, 45))
-            data = ReplayData(clock, day, gold)
+            data = ReplayData(clock, day, gold, gold=GOLD_ON)
             out = []
             bot = Bot(data, clock, lambda m: out.append(f"[{clock.now().astimezone(CH):%a %d.%m. %H:%M} CH]\n{m}\n"), day, tmp)
             while clock.now() < ny_time(day, 16, 5):
@@ -852,13 +1098,8 @@ def run_replay(first, last):
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
-    ap.add_argument("--segment", type=int, choices=[1, 2, 3])
-    ap.add_argument("--slot", choices=["edt", "est"])
-    ap.add_argument("--replay")
+    ap.add_argument("--replay", required=True)
     ap.add_argument("--to")
     a = ap.parse_args()
-    if a.replay:
-        d1 = date.fromisoformat(a.replay)
-        run_replay(d1, date.fromisoformat(a.to) if a.to else d1)
-    else:
-        run_live(a.segment, a.slot)
+    d1 = date.fromisoformat(a.replay)
+    run_replay(d1, date.fromisoformat(a.to) if a.to else d1)

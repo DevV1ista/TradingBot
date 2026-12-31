@@ -64,13 +64,13 @@ jobs:
           if active:
               print("another bot run is active (newer start or continuation) - nothing to do")
           elif conclusion == "cancelled":
-              telegram(f"Trading-Bot gestoppt (Lauf abgebrochen, kein weiterer Lauf aktiv). Neu starten: Actions -> trading signals -> Run workflow -> job=start. {url}")
+              telegram(f"Trading bot stopped (run cancelled, no other run active). Restart: Actions -> trading signals -> Run workflow -> job=start. {url}")
           else:
               hour_ago = datetime.now(timezone.utc) - timedelta(hours=1)
               recent_bad = [r for r in runs if r["conclusion"] in ("failure", "timed_out")
                             and datetime.fromisoformat(r["updated_at"].replace("Z", "+00:00")) > hour_ago]
               if len(recent_bad) > 3:
-                  telegram(f"Trading-Bot WARNUNG: {len(recent_bad)} Fehler in der letzten Stunde - automatischer Neustart pausiert. Bitte GitHub pruefen. {url}")
+                  telegram(f"Trading bot WARNING: {len(recent_bad)} failures in the last hour - automatic restart paused. Please check GitHub. {url}")
               else:
                   gh("/actions/workflows/signals.yml/dispatches", {"ref": "main", "inputs": {"job": "continue"}})
-                  telegram(f"Trading-Bot: Lauf beendet mit '{conclusion}' - automatisch neu gestartet. Kein Handlungsbedarf. {url}")
+                  telegram(f"Trading bot: run ended with '{conclusion}' - restarted automatically. Nothing to do. {url}")

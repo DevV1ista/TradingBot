@@ -46,7 +46,9 @@ jobs:
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           RISK_USD: ${{ vars.RISK_USD }}
           MAX_MICROS: ${{ vars.MAX_MICROS }}
-          STRATEGY: ${{ vars.STRATEGY }}
+          SIGNAL_STRATEGY: ${{ vars.SIGNAL_STRATEGY }}
+          COST_XAU: ${{ vars.COST_XAU }}
+          COST_US100: ${{ vars.COST_US100 }}
           BROKER: ${{ vars.BROKER }}
           ACCOUNT_SIZE: ${{ vars.ACCOUNT_SIZE }}
           RISK_PCT: ${{ vars.RISK_PCT }}
@@ -63,7 +65,7 @@ jobs:
           case "$RUN_JOB" in
             start)      python self_runner.py --seconds 14400 --initial ;;
             continue)   python self_runner.py --seconds 14400 ;;
-            ping)       python signal_bot.py ping ;;
+            ping)       python self_runner.py --ping ;;
             replay)     python watcher.py --replay "$RUN_DAY" ;;
             watchdog)   python watchdog.py ;;
             probe)      echo "Self-dispatch probe: initial run" ;;
@@ -106,5 +108,5 @@ jobs:
           fi
           curl --fail --silent --show-error --retry 2 --max-time 30 \
             --data-urlencode "chat_id=$TELEGRAM_CHAT_ID" \
-            --data-urlencode "text=Trading-Bot WARNUNG: Lauf fehlgeschlagen. Autostart-Kette angehalten. Bitte GitHub pruefen und gegebenenfalls erneut job=start ausloesen. $RUN_URL" \
+            --data-urlencode "text=Trading bot WARNING: a run failed. The bot tries to restart itself. If no restart message follows, start it again with job=start. $RUN_URL" \
             "https://api.telegram.org/bot$TELEGRAM_BOT_TOKEN/sendMessage"

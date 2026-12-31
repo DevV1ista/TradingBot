@@ -1,7 +1,6 @@
 """Watchdog: restart the bot chain if it is not running. Safe to call as often as you like.
 
-Called by `job=watchdog` (trading signals workflow), e.g. from an external free cron service
-or a GitHub schedule. It never touches a running chain:
+Called by watchdog.yml (GitHub schedule) and by `job=watchdog`, e.g. from an external cron service. It never touches a running chain:
   - a bot-chain run (start/continue) is queued or running      -> nothing
   - the last chain run ended less than 10 minutes ago          -> nothing (hand-over in progress)
   - the last chain run was cancelled (you stopped the bot)     -> nothing
@@ -61,7 +60,7 @@ def main():
     print("watchdog:", verdict)
     if verdict.startswith("restart"):
         gh("/actions/workflows/signals.yml/dispatches", {"ref": "main", "inputs": {"job": "continue"}})
-        telegram(f"Trading-Bot Wächter: Bot lief nicht ({verdict.split(':', 1)[1]}) – automatisch neu gestartet.")
+        telegram(f"Trading bot watchdog: the bot was not running ({verdict.split(':', 1)[1]}) – restarted automatically.")
 
 
 if __name__ == "__main__":

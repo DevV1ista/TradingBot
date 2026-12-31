@@ -2,9 +2,10 @@
 Data outages and Telegram hiccups only warn; they never stop the chain (2026-11-20).
 
 No cron, daemon, external scheduler or machine outside GitHub required.
-The original trading strategy remains in watcher.Bot, unchanged.
+The trading rules live in watcher.Bot.
 """
 import argparse
+import json
 import os
 import subprocess
 import time
@@ -13,23 +14,44 @@ from datetime import datetime
 
 import requests
 
-from watcher import Bot, CH, Clock, LiveData, NY, SEGMENTS, telegram
+import watcher
+from watcher import Bot, CH, Clock, LiveData, NY, SEGMENTS, catch_up, telegram
 
 MAX_CONSECUTIVE_ERRORS = 10
 CHECKPOINT_SECONDS = 300
+IDLE_CHECKPOINT_SECONDS = 1800  # nothing important changed: fewer commits
 POLL_SECONDS = 30
+FAST_POLL_SECONDS = 5
 
 
-def segment_at(now):
+def segment_at(now, gold=None):
     """Return the active NY trading segment (1-3), or None outside trading hours."""
+    gold = watcher.GOLD_ON if gold is None else gold
     now = now.astimezone(NY)
     if now.weekday() >= 5:
         return None
     hm = (now.hour, now.minute)
+    if not gold and hm < (9, 0):  # NASDAQ only: nothing to do at night
+        return None
     for number, (start, end) in SEGMENTS.items():
         if start <= hm < end:
             return number
     return None
+
+
+def poll_seconds(now, bot):
+    """check every 5 s around an entry decision (a late entry costs the edge), otherwise every 30 s"""
+    if bot is None or not watcher.MOMENTUM or bot.s["nas"].get("status"):
+        return POLL_SECONDS
+    minute = now.hour * 60 + now.minute + now.second / 60
+    near = (minute + 2.6) % 15 < 4.6  # from 2.6 min before to 2 min after a quarter hour
+    return FAST_POLL_SECONDS if 9 * 60 + 27 <= minute <= 14 * 60 + 48 and near else POLL_SECONDS
+
+
+def fingerprint(bot):
+    """what must reach GitHub soon: sent and waiting messages and trade status (not the scan position)"""
+    s = bot.s
+    return json.dumps([s["sent"], s.get("outbox"), s.get("checks"), s["gold"].get("status"), s["nas"].get("status")])
 
 
 def telegram_status(message):
@@ -94,12 +116,14 @@ def run_service(seconds, initial=False):
     key = None
     errors = 0
     next_checkpoint = start + CHECKPOINT_SECONDS
+    next_idle_checkpoint = start + IDLE_CHECKPOINT_SECONDS
+    saved = None  # fingerprint of the last state on GitHub
 
     warned = False  # data-outage warning already sent
     if initial:
         now_ch = datetime.now(tz=CH)
-        market = "Handelszeit" if segment_at(now_ch) else "Wartet auf Handelszeit"
-        notify(f"Trading-Bot gestartet ({now_ch:%d.%m.%Y %H:%M} CH). Status: {market}. GitHub-Autostart aktiv.")
+        market = "trading hours" if segment_at(now_ch) else "waiting for trading hours"
+        notify(f"Trading bot started ({now_ch:%d.%m.%Y %H:%M} CH). Status: {market}. Strategy: {watcher.P['name']}. Auto-restart active.")
     try:
         while time.monotonic() < deadline:
             now = datetime.now(tz=NY)
@@ -113,9 +137,13 @@ def run_service(seconds, initial=False):
                 key = new_key
                 errors = 0
                 if key is not None:
+                    try:
+                        catch_up(now.date(), telegram)
+                    except Exception:
+                        traceback.print_exc()
                     bot = Bot(LiveData(clock), clock, telegram, now.date())
                     if "bot_online" not in bot.s["sent"]:
-                        notify(f"Trading-Bot kontrolliert den Handelstag {now:%d.%m.%Y} (New York). Marktstatus und Signale werden geprueft.")
+                        notify(f"Trading bot is watching {now:%d.%m.%Y}. Strategy: {watcher.P['name']} ({'NASDAQ + XAUUSD' if watcher.GOLD_ON else 'NASDAQ only'}).")
                         bot.s["sent"].append("bot_online")
                         bot.save()
                     print(f"Monitoring NY day {now.date()} / segment {segment}", flush=True)
@@ -126,7 +154,7 @@ def run_service(seconds, initial=False):
                 try:
                     bot.tick()
                     if warned:
-                        notify("✅ Trading-Bot: Kursdaten wieder da – Überwachung läuft normal weiter.")
+                        notify("✅ Trading bot: price data is back – monitoring continues normally.")
                     errors, warned = 0, False
                 except Exception:
                     errors += 1
@@ -134,22 +162,26 @@ def run_service(seconds, initial=False):
                     # a data outage (Yahoo / Coinbase / Swissquote) must not stop the chain: warn once,
                     # keep checking; the watcher catches up on missed minutes when data returns
                     if errors >= MAX_CONSECUTIVE_ERRORS and not warned:
-                        notify("⚠️ Trading-Bot: Kursdaten seit ca. 5 Min nicht verfügbar – Meldungen können fehlen. "
-                               "Der Bot versucht es weiter. Bitte offene Positionen selbst im Blick behalten.")
+                        notify("⚠️ Trading bot: price data unavailable – alerts may be missing. "
+                               "The bot keeps trying. Please watch open positions yourself.")
                         warned = True
 
-            if time.monotonic() >= next_checkpoint:
+            tick_time = time.monotonic()
+            changed = bot is not None and fingerprint(bot) != saved
+            if tick_time >= next_idle_checkpoint or (changed and tick_time >= next_checkpoint):
                 if bot is not None:
                     bot.save()
                 try:
                     checkpoint()
+                    saved = fingerprint(bot) if bot is not None else None
                 except Exception:  # GitHub hiccup: try again at the next checkpoint / at the end of the run
                     traceback.print_exc()
                 next_checkpoint = time.monotonic() + CHECKPOINT_SECONDS
+                next_idle_checkpoint = time.monotonic() + IDLE_CHECKPOINT_SECONDS
 
             remaining = deadline - time.monotonic()
             if remaining > 0:
-                time.sleep(min(POLL_SECONDS, remaining))
+                time.sleep(min(poll_seconds(now, bot), remaining))
     finally:
         if bot is not None:
             bot.save()
@@ -160,5 +192,10 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--seconds", type=int, default=14400)
     parser.add_argument("--initial", action="store_true")
+    parser.add_argument("--ping", action="store_true", help="send a Telegram test message and exit")
     args = parser.parse_args()
+    if args.ping:
+        telegram_status(f"✅ Signal bot connected · {watcher.BROKER.upper()} · strategy {watcher.P['name']} · "
+                        f"risk {watcher.money(watcher.RISK)} per trade.")
+        raise SystemExit(0)
     run_service(args.seconds, args.initial)

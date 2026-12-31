@@ -1,0 +1,27 @@
+name: bot watchdog
+# Restarts the bot chain when it died without an error (as on 21-24 Dec 2026). GitHub may start scheduled
+# runs late; watchdog.py never touches a chain that is running or that you stopped yourself.
+on:
+  schedule:
+    - cron: "17,47 12-21 * * 1-5"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: write
+
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: main
+      - run: python3 watchdog.py
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPOSITORY: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
